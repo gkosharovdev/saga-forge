@@ -1,4 +1,4 @@
-# Limitations to design around (0.4.0)
+# Limitations to design around (0.5.0)
 
 These are known limits of the current release, most important first for a Spring Boot monolith on Postgres and the
 in-memory transport. Each has an id in the project's gap register (`.specify/memory/memory.md`), so you can follow its
@@ -33,6 +33,13 @@ Further constraints of the model:
   plain-typed identifier (`String`, `UUID`) on an event or command is never a link, mark it `@Association` (G-016-05);
   the in-memory transport keys an event linked only by identifier type by that type's name rather than the
   aggregate's, which still orders one aggregate's events together (G-016-06).
+
+- **Spring context tests** (see [Spring context tests](spring-context-tests.md)): delivery is synchronous, so a context
+  test never sees poll latency, leasing, per-aggregate ordering under concurrency or redelivery after a crash
+  (G-020-01); a rollback restores Saga Forge's state but not your own test doubles (G-020-02); Saga Forge transactions
+  run one at a time, and a wait over 10 seconds fails (G-020-05); a `Clock` injected by name or qualifier does not
+  follow the test clock (G-020-07); `@Async` and `@ApplicationModuleListener` listeners run on your executor, so the
+  call returns before them unless the test defines a `SyncTaskExecutor` named `applicationTaskExecutor` (G-020-08).
 
 - **`SagaContext` values must be JSON scalars on Postgres** (`String`, `Boolean`, `Integer`, `Long`, finite `Double`,
   `List`, `Map` with `String` keys). Store `BigDecimal` as a string; a small `Long` reads back as `Integer` (G-003-07).

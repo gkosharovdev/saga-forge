@@ -5,7 +5,7 @@ description: Write, change, test and debug Saga Forge sagas (io.github.gkosharov
 
 # Saga Forge
 
-Saga Forge 0.4.0: Java 21, Spring Boot 4.1, Postgres storage, in-memory transport (no broker). Annotations are in
+Saga Forge 0.5.0: Java 21, Spring Boot 4.1, Postgres storage, in-memory transport (no broker). Annotations are in
 `io.github.gkosharovdev.sagaforge.core.annotation`; `CommandGateway`/`CommandId` in `core.command`; `DomainEvents`/
 `EventPublisher` in `core.event`; `SagaContext` in `core.lifecycle`; `CompensationTrigger` in `core.compensation`;
 `TransientFailure`/`FinalFailure` in `core.failure`; `SagaOperations`/`OperatorRequest`/`RepairResult` in
@@ -151,6 +151,15 @@ public class OrderProcessingSaga {
   `SagaFixture`: `when(event, SagaMetadata.of(Map.of(...)))`, `given(metadata, events...)`, `expectMetadata(...)`.
 - Test with `SagaFixture.of(Saga.class).build().given(...).when(...).expectCommands(...)`; use `.handlers(...)` to run
   real handlers and `givenAggregates(...)` to seed aggregates.
+- Test the Spring application without a database with `saga-forge-spring-boot-test` (test scope):
+  `@SpringBootTest @AutoConfigureSagaForgeTest` and `@Autowired SagaFixture sagas`, or
+  `new SpringApplicationBuilder(App.class).initializers(SagaForgeTestMode.initializer())` and
+  `SagaForgeTestMode.fixture(context)`. A call returns after the sagas it caused ran; assert with
+  `sagas.whenInvoking(() -> service.call()).expectCommands(...)` or `sagas.instance(Saga.class, id).status()`, move time
+  with `sagas.whenTimeElapses(...)`. Replace the application's own repositories in the test (map repository or in-memory
+  class) and exclude the DataSource auto-configuration; never define `StorageProvider`, `SagaContextStore`,
+  `EventDispatcher`, `Outbox` or `MessageStore` beans in such a test. `@Async`/`@ApplicationModuleListener` listeners
+  need a `SyncTaskExecutor` bean named `applicationTaskExecutor` in the test.
 
 ## Don't
 

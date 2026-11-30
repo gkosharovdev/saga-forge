@@ -75,6 +75,18 @@
             <version>${project.version}</version>
             <scope>test</scope>
         </dependency>
+        <!-- Spring context tests without a database (specs/020-spring-context-tests) -->
+        <dependency>
+            <groupId>io.github.gkosharovdev</groupId>
+            <artifactId>saga-forge-spring-boot-test</artifactId>
+            <version>${project.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.data</groupId>
+            <artifactId>spring-data-keyvalue</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- Saga spans through Micrometer Tracing's OpenTelemetry bridge (010 US4, SC-005, SC-008) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>

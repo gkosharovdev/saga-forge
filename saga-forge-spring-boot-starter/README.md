@@ -40,12 +40,12 @@ Every bean backs off when the application defines one of the same type. Two `Sag
 <dependency>
     <groupId>io.github.gkosharovdev</groupId>
     <artifactId>saga-forge-spring-boot-starter</artifactId>
-    <version>0.4.0</version>
+    <version>0.5.0</version>
 </dependency>
 <dependency>
     <groupId>io.github.gkosharovdev</groupId>
     <artifactId>saga-forge-storage-postgres</artifactId>
-    <version>0.4.0</version>
+    <version>0.5.0</version>
 </dependency>
 <dependency>
     <groupId>org.springframework.boot</groupId>
@@ -376,6 +376,19 @@ SagaRuntime sagaRuntime(StorageProvider storage, SagaContextStore contexts, Tran
             .dispatcher(dispatcher).outbox(outbox).build();
 }
 ```
+
+**Adjusting the assembled runtime.** A `SagaRuntimeCustomizer` bean changes the builder after the starter's own
+settings and before the runtime is built; several apply in `@Order` order, so a later one wins:
+
+```java
+@Bean
+SagaRuntimeCustomizer orderIds() {
+    return builder -> builder.sagaIds(() -> "order-saga-" + UUID.randomUUID());
+}
+```
+
+A customizer that throws fails startup. The Spring context test mode (`saga-forge-spring-boot-test`) uses one to set
+its clock-driven retries, ids and command recording.
 
 **Aggregates without Spring Data.** A client loader and saver win over a repository for their aggregate type:
 

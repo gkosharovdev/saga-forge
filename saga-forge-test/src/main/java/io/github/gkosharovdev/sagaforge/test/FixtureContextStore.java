@@ -15,9 +15,9 @@ import java.util.function.Function;
  * on, a value durable storage cannot persist is rejected with {@link
  * UnsupportedContextValueException} (FR-019).
  */
-final class FixtureContextStore implements SagaContextStore {
+final class FixtureContextStore implements SagaContextStore, Participant {
 
-  private final Map<String, SagaContextRecord> records = new LinkedHashMap<>();
+  private Map<String, SagaContextRecord> records = new LinkedHashMap<>();
   private final List<UnsupportedContextValueException> rejections = new ArrayList<>();
   private final boolean checkValues;
   private final Function<String, String> sagaTypeOf;
@@ -76,6 +76,17 @@ final class FixtureContextStore implements SagaContextStore {
     List<UnsupportedContextValueException> taken = List.copyOf(rejections);
     rejections.clear();
     return taken;
+  }
+
+  @Override
+  public synchronized Object snapshot() {
+    return new LinkedHashMap<>(records);
+  }
+
+  @Override
+  @SuppressWarnings("unchecked")
+  public synchronized void restore(Object snapshot) {
+    records = new LinkedHashMap<>((Map<String, SagaContextRecord>) snapshot);
   }
 
   private static void requireSagaId(String sagaId) {

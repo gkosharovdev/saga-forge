@@ -9,7 +9,7 @@ transport or Spring context, no JUnit extension: a failed expectation throws `Sa
 <dependency>
     <groupId>io.github.gkosharovdev</groupId>
     <artifactId>saga-forge-test</artifactId>
-    <version>0.4.0</version>
+    <version>0.5.0</version>
     <scope>test</scope>
 </dependency>
 ```
@@ -293,6 +293,9 @@ saga in a fixture test: register an event source for such an aggregate in the te
 - A `Long` stays a `Long` in the fixture, while Postgres reads a small one back as `Integer`.
 - Aggregates without a no-argument constructor are not copied by the in-memory store, so a rolled-back change to one
   stays visible.
+
+To test the whole Spring application, services and listeners included, without a database, see
+[Spring context tests](spring-context-tests.md).
 
 The full API is in the [fixture README](../../saga-forge-test/README.md) and the
 [Javadoc](https://javadoc.io/doc/io.github.gkosharovdev/saga-forge-test).

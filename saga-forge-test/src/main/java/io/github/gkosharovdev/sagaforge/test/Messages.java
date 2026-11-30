@@ -188,6 +188,9 @@ final class Messages {
   }
 
   private static String handlingLine(EventResult result) {
+    if (result.reports().isEmpty()) {
+      return "nothing was delivered";
+    }
     HandlingReport report = result.reports().get(0);
     if (report.ignored()) {
       return "no saga type reacts to it";

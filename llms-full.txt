@@ -16,16 +16,18 @@ snippet, so you can open it for the imports and the surrounding class.
 
 | Page | Read it when you want to |
 |---|---|
-| [Getting started](getting-started.md) | add Saga Forge 0.4.0 to a Spring Boot 4.1 / Java 21 application and create the schema |
+| [Getting started](getting-started.md) | add Saga Forge 0.5.0 to a Spring Boot 4.1 / Java 21 application and create the schema |
 | [Model reference](model-reference.md) | know where each annotation goes, what it needs next to it, and its attributes |
 | [Validation rules](validation-rules.md) | turn a startup error into a fix |
 | [Recipes](recipes.md) | copy a working pattern: multi-aggregate unit of work, compensation, retry and idempotency, outbox commands, a modular monolith |
 | [Deadlines](deadlines.md) | give a wait a time limit with `@StartDeadline`/`@DeadlineExpired`, or schedule a command for later |
 | [Vocabularies](vocabularies.md) | drive sagas from a domain marked only with jMolecules, or hand aggregate-held events to sagas |
 | [Testing](testing.md) | test a saga with `SagaFixture`, in memory |
+| [Spring context tests](spring-context-tests.md) | test the whole Spring application without a database |
 | [Operations](operations.md) | configure properties, Actuator, OpenTelemetry, schema upgrades |
 | [Database schema](schema.md) | create and upgrade Saga Forge's tables with its versioned migrations, or check a schema you manage |
-| [Limitations](limitations.md) | know what to design around in 0.4.0 |
+| [Process metadata](metadata.md) | carry correlation data (an MDC key, a tenant) with a saga and its messages |
+| [Limitations](limitations.md) | know what to design around in 0.5.0 |
 
 API reference: the Javadoc of every published module is on
 [javadoc.io](https://javadoc.io/doc/io.github.gkosharovdev/saga-forge-core) (`saga-forge-core`, `saga-forge-runtime`,
@@ -58,7 +60,7 @@ Saga Forge uses DDD / EventStorming terms (full glossary in
 
 # Getting started
 
-Saga Forge 0.4.0 requires **Java 21** and, with the starter, **Spring Boot 4.1**. All artifacts are on Maven Central
+Saga Forge 0.5.0 requires **Java 21** and, with the starter, **Spring Boot 4.1**. All artifacts are on Maven Central
 under the group `io.github.gkosharovdev`.
 
 | Artifact | Use it for | Scope |
@@ -76,12 +78,12 @@ Maven:
 <dependency>
     <groupId>io.github.gkosharovdev</groupId>
     <artifactId>saga-forge-spring-boot-starter</artifactId>
-    <version>0.4.0</version>
+    <version>0.5.0</version>
 </dependency>
 <dependency>
     <groupId>io.github.gkosharovdev</groupId>
     <artifactId>saga-forge-storage-postgres</artifactId>
-    <version>0.4.0</version>
+    <version>0.5.0</version>
 </dependency>
 <dependency>
     <groupId>org.springframework.boot</groupId>
@@ -90,7 +92,7 @@ Maven:
 <dependency>
     <groupId>io.github.gkosharovdev</groupId>
     <artifactId>saga-forge-test</artifactId>
-    <version>0.4.0</version>
+    <version>0.5.0</version>
     <scope>test</scope>
 </dependency>
 ```
@@ -99,10 +101,10 @@ Gradle (Kotlin DSL):
 
 ```kotlin
 dependencies {
-    implementation("io.github.gkosharovdev:saga-forge-spring-boot-starter:0.4.0")
-    implementation("io.github.gkosharovdev:saga-forge-storage-postgres:0.4.0")
+    implementation("io.github.gkosharovdev:saga-forge-spring-boot-starter:0.5.0")
+    implementation("io.github.gkosharovdev:saga-forge-storage-postgres:0.5.0")
     implementation("org.springframework.boot:spring-boot-starter-data-jdbc")
-    testImplementation("io.github.gkosharovdev:saga-forge-test:0.4.0")
+    testImplementation("io.github.gkosharovdev:saga-forge-test:0.5.0")
 }
 ```
 
@@ -1896,7 +1898,7 @@ transport or Spring context, no JUnit extension: a failed expectation throws `Sa
 <dependency>
     <groupId>io.github.gkosharovdev</groupId>
     <artifactId>saga-forge-test</artifactId>
-    <version>0.4.0</version>
+    <version>0.5.0</version>
     <scope>test</scope>
 </dependency>
 ```
@@ -2181,8 +2183,183 @@ saga in a fixture test: register an event source for such an aggregate in the te
 - Aggregates without a no-argument constructor are not copied by the in-memory store, so a rolled-back change to one
   stays visible.
 
+To test the whole Spring application, services and listeners included, without a database, see
+[Spring context tests](spring-context-tests.md).
+
 The full API is in the [fixture README](../../saga-forge-test/README.md) and the
 [Javadoc](https://javadoc.io/doc/io.github.gkosharovdev/saga-forge-test).
+
+<!-- docs/guide/spring-context-tests.md -->
+
+# Spring context tests without a database
+
+[`SagaFixture`](testing.md) tests one saga's logic without Spring. To test the whole application, meaning your services,
+your Spring configuration and listeners, and the sagas they start, `saga-forge-spring-boot-test` runs the Spring context
+with Saga Forge in **test mode**. The starter builds the runtime from your beans as in production. Saga Forge's storage
+and transport are in memory, delivery is synchronous and time is a test clock. When a call into your application
+returns, every saga it started or moved on has done its work, so the test asserts right after it. There is no
+polling, no database and no container.
+
+```xml
+<dependency>
+    <groupId>io.github.gkosharovdev</groupId>
+    <artifactId>saga-forge-spring-boot-test</artifactId>
+    <version>0.6.0</version> <!-- first shipped in the release after 0.5.0 -->
+    <scope>test</scope>
+</dependency>
+```
+
+The test mode replaces only Saga Forge's own parts. **Your repositories stay yours**: back them with something in
+memory in the test (a Spring Data map repository, an in-memory class), and exclude the database auto-configuration.
+
+## With `@SpringBootTest`
+
+Annotate the test class with `@AutoConfigureSagaForgeTest` and inject the `SagaFixture`:
+
+```java
+  @SpringBootTest(
+      classes = OrderTestApp.class,
+      webEnvironment = SpringBootTest.WebEnvironment.NONE,
+      properties = NO_DATABASE)
+  @AutoConfigureSagaForgeTest
+  static class AnnotatedSample {
+
+    @Autowired OrderService orders;
+    @Autowired SagaFixture sagas;
+
+    void placesAnOrder() {
+      sagas
+          .whenInvoking(() -> orders.place("a-1"))
+          .instance(OrderSaga.class, "a-1")
+          .expectStatus(SagaStatus.COMPLETED);
+      sagas.clock().advance(Duration.ofHours(1));
+    }
+
+    void startsEmpty() {
+      assertThatThrownBy(() -> sagas.instance(OrderSaga.class, "a-1"))
+          .isInstanceOf(SagaExpectationError.class);
+      assertThat(sagas.clock().instant()).isEqualTo(FixtureClock.DEFAULT_START);
+      orders.place("a-2");
+      assertThat(sagas.instance(OrderSaga.class, "a-2").sagaId()).isEqualTo("saga-1");
+    }
+  }
+```
+
+Source: `saga-forge-spring-boot-test/src/test/java/io/github/gkosharovdev/sagaforge/spring/test/TestModeAnnotationTest.java`.
+
+Each test method starts from empty Saga Forge state, with the clock at `FixtureClock.DEFAULT_START` and ids at
+`saga-1`. The Spring context itself is cached and shared as usual.
+
+## With `SpringApplicationBuilder`
+
+Without the Spring test framework, pass the initializer and take the fixture from the context. This is the Spring
+example's test: a Spring Data map repository replaces the JDBC one, and the three scenarios of its Postgres container
+test finish in well under two seconds:
+
+```java
+  @BeforeAll
+  static void start() {
+    context =
+        new SpringApplicationBuilder(
+                OrderApplication.class,
+                MapRepositoriesConfiguration.class,
+                FailingPlacementConfiguration.class)
+            .initializers(SagaForgeTestMode.initializer())
+            .web(WebApplicationType.NONE)
+            .properties("spring.autoconfigure.exclude=" + NO_DATABASE)
+            .run();
+    sagas = SagaForgeTestMode.fixture(context);
+    startedAt = System.nanoTime();
+  }
+```
+
+```java
+    placement.place("order-2", new BigDecimal("9.99"), false);
+    assertThat(sagas.instance(OrderProcessingSaga.class, "order-2").status())
+        .isEqualTo(SagaStatus.COMPENSATED);
+    assertThat(orders.findById("order-2").orElseThrow().status())
+        .isEqualTo(Order.Status.OUT_OF_STOCK);
+    assertThat(payments.refunds()).containsValue(new BigDecimal("9.99"));
+```
+
+Source: `saga-forge-example-spring/src/test/java/io/github/gkosharovdev/sagaforge/example/spring/OrderApplicationContextTest.java`.
+
+With this switch, call `sagas.reset()` yourself between tests when they need to start empty. A reset starts saga ids
+and command ids again from 1, so a stand-in that keys its records by them (an idempotency key built from `CommandId`,
+say) sees the same keys again. Either let tests that share a context run without a reset, or reset your stand-ins
+too.
+
+Spring Data JDBC and the map module both on the class path put Spring Data in strict repository mode, and then
+`@EnableMapRepositories` does not claim a `@Table` entity. Declare the repository through its
+`KeyValueRepositoryFactoryBean`, as the example's `MapRepositoriesConfiguration` does. A plain repository class can be
+replaced by an in-memory subclass under the same bean name
+(`saga-forge-example-jmolecules/src/test/java/io/github/gkosharovdev/sagaforge/example/jmolecules/InMemoryOrderRepository.java`).
+Keep such test configuration out of the application's component scan: don't annotate it `@Configuration` when it lives
+in a scanned package. Pass it as a source instead.
+
+## What the test sees
+
+- **Transactions.** An event published, or a command sent, inside a Spring transaction is delivered after it commits.
+  A rollback drops it and restores Saga Forge's state, so a rolled-back call starts no saga. Your own test doubles are
+  not rolled back. The test mode uses the application's `PlatformTransactionManager` and adds an in-memory one only when
+  there is none.
+- **Rollback-only.** A command handler that runs inside the caller's transaction (immediate delivery) and fails marks
+  that transaction rollback-only, even when the caller catches the exception. The commit then throws
+  `UnexpectedRollbackException`, in the test mode just as on Postgres.
+- **Retries and set-aside commands.** A failing outbox command is redelivered at once, up to
+  `saga-forge.transport.max-attempts`. Retry waits move the test clock instead of sleeping. An outbox command sent
+  outside a saga that is given up for good shows as set aside:
+
+```java
+    sagas
+        .whenInvoking(() -> orders.sendReceipt("e-7", () -> {}))
+        .expectCommandSetAside(SendReceipt.class, FailureClassification.FINAL);
+```
+
+Source: `saga-forge-spring-boot-test/src/test/java/io/github/gkosharovdev/sagaforge/spring/test/TestModeExpectationsTest.java`.
+
+- **Time.** `sagas.whenTimeElapses(Duration.ofHours(1))` moves the clock and runs the deadlines and scheduled commands
+  that came due. Application code that injects the primary `Clock` sees the test time.
+- **Lookups.** `sagas.instance(type, associationValue)` fails when several instances match. Use
+  `sagas.operations().findByAssociation(...)` to see them all. `aggregate(...)` and `givenAggregates(...)` are not
+  available: your repositories hold your aggregates.
+
+## Asynchronous listeners
+
+Synchronous delivery runs on the calling thread. An `@Async` listener, Spring Modulith's `@ApplicationModuleListener`
+among them, runs on the application's task executor, so the call returns before that listener and the saga work it
+causes. Run such listeners on the calling thread in the test:
+
+```java
+  /** Runs {@code @Async} listeners on the calling thread. */
+  @Configuration(proxyBeanMethods = false)
+  static class SynchronousExecutor {
+
+    @Bean
+    SyncTaskExecutor applicationTaskExecutor() {
+      return new SyncTaskExecutor();
+    }
+  }
+```
+
+Source: `saga-forge-spring-boot-test/src/test/java/io/github/gkosharovdev/sagaforge/spring/test/TestModeModulithTest.java`.
+
+Or keep the executor and await the listener (with Spring Modulith's `Scenario`, for example).
+
+## Conflicts and startup failures
+
+Model and configuration errors fail the context exactly as in production. An application bean of type
+`StorageProvider`, `SagaContextStore`, `EventDispatcher`, `Outbox` or `MessageStore` fails test-mode startup, because
+the test mode supplies those. Remove the bean from the test context, for example with a profile.
+`EventReceiverCustomizer` and `SagaRuntimeCustomizer` beans are applied as usual.
+
+## What it does not show
+
+Synchronous delivery hides the relay's poll latency, leasing, per-aggregate ordering under concurrent callers and
+redelivery after a crash. Saga Forge transactions also run one at a time in the test mode, so concurrency differs from
+Postgres. Keep a container test for those. See [Limitations](limitations.md).
+
+The module's [README](../../saga-forge-spring-boot-test/README.md) lists everything the test mode replaces.
 
 <!-- docs/guide/operations.md -->
 
@@ -2803,7 +2980,7 @@ versions it doesn't know.
 
 <!-- docs/guide/limitations.md -->
 
-# Limitations to design around (0.4.0)
+# Limitations to design around (0.5.0)
 
 These are known limits of the current release, most important first for a Spring Boot monolith on Postgres and the
 in-memory transport. Each has an id in the project's gap register (`.specify/memory/memory.md`), so you can follow its
@@ -2838,6 +3015,13 @@ Further constraints of the model:
   plain-typed identifier (`String`, `UUID`) on an event or command is never a link, mark it `@Association` (G-016-05);
   the in-memory transport keys an event linked only by identifier type by that type's name rather than the
   aggregate's, which still orders one aggregate's events together (G-016-06).
+
+- **Spring context tests** (see [Spring context tests](spring-context-tests.md)): delivery is synchronous, so a context
+  test never sees poll latency, leasing, per-aggregate ordering under concurrency or redelivery after a crash
+  (G-020-01); a rollback restores Saga Forge's state but not your own test doubles (G-020-02); Saga Forge transactions
+  run one at a time, and a wait over 10 seconds fails (G-020-05); a `Clock` injected by name or qualifier does not
+  follow the test clock (G-020-07); `@Async` and `@ApplicationModuleListener` listeners run on your executor, so the
+  call returns before them unless the test defines a `SyncTaskExecutor` named `applicationTaskExecutor` (G-020-08).
 
 - **`SagaContext` values must be JSON scalars on Postgres** (`String`, `Boolean`, `Integer`, `Long`, finite `Double`,
   `List`, `Map` with `String` keys). Store `BigDecimal` as a string; a small `Long` reads back as `Integer` (G-003-07).

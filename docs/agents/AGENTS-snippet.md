@@ -6,7 +6,7 @@ are in the [agent skill](saga-forge/SKILL.md) and the [guide](../guide/README.md
 ```markdown
 ## Saga Forge (sagas)
 
-This application uses Saga Forge 0.4.0 (`io.github.gkosharovdev:saga-forge-*`) with the Spring Boot starter, Postgres
+This application uses Saga Forge 0.5.0 (`io.github.gkosharovdev:saga-forge-*`) with the Spring Boot starter, Postgres
 storage and the in-memory transport. Guide: https://github.com/gkosharovdev/saga-forge/blob/master/llms-full.txt;
 startup error → fix: https://github.com/gkosharovdev/saga-forge/blob/master/docs/guide/validation-rules.md.
 
@@ -53,4 +53,7 @@ startup error → fix: https://github.com/gkosharovdev/saga-forge/blob/master/do
   a saga starts and puts it back in the MDC while its steps, handlers and compensations run. Read it in code through a
   `SagaMetadata` saga field or handler parameter (at most one each). No secrets or personal data in it.
 - Test sagas with `SagaFixture` (`saga-forge-test`), no Spring context needed.
+- Test the Spring application without a database with `saga-forge-spring-boot-test`: `@AutoConfigureSagaForgeTest` on
+  a `@SpringBootTest` (or `SagaForgeTestMode.initializer()`), inject `SagaFixture`, replace the application's own
+  repositories with in-memory ones, and assert right after the call: delivery is synchronous.
 ```

@@ -4,8 +4,10 @@ import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandFailure;
+import io.github.gkosharovdev.sagaforge.core.spi.CommandReceiver;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDelivery;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDispatcher;
+import io.github.gkosharovdev.sagaforge.core.spi.EventReceiver;
 import io.github.gkosharovdev.sagaforge.core.spi.HandlingReport;
 import io.github.gkosharovdev.sagaforge.core.spi.MetadataAccessor;
 import io.github.gkosharovdev.sagaforge.core.spi.Outbox;
@@ -14,7 +16,6 @@ import io.github.gkosharovdev.sagaforge.core.spi.OutgoingCommand;
 import io.github.gkosharovdev.sagaforge.core.spi.OutgoingMessages;
 import io.github.gkosharovdev.sagaforge.core.spi.ScheduledMessage;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageKind;
-import io.github.gkosharovdev.sagaforge.runtime.SagaRuntime;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -23,50 +24,63 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * The fixture's transport (research §4): an {@code IN_TRANSACTION} outbox that releases a batch
+ * The in-memory transport (research §4): an {@code IN_TRANSACTION} outbox that releases a batch
  * only once its unit of work committed, and a dispatcher; what they hand off waits in one queue
- * that {@link #drain} delivers on the test thread, in order, events to the runtime and outbox
- * commands to its {@code CommandReceiver}, until nothing is left. Delivery is synchronous; no lease
- * or ordering across aggregates is simulated.
+ * that {@link #drain} delivers on the calling thread, in order, events to an {@code EventReceiver}
+ * and outbox commands to a {@code CommandReceiver}, until nothing is left. Delivery is synchronous;
+ * no lease or ordering across aggregates is simulated. A drain started on a thread that is already
+ * draining returns at once: the outer drain delivers what was queued.
  *
  * <p>A failing outbox command is classified as the in-memory transport's relay classifies it
  * ({@code specs/012-outbox-command-failure-feedback} contracts/fixture.md): a {@code FinalFailure}
  * is given up on after one attempt, any other failure is delivered again, at once, up to {@code
  * outboxCommandAttempts} attempts. A command a saga sent that was given up on is reported to {@code
  * CommandReceiver.receiveFailure} as {@code FINAL} or {@code EXHAUSTED}, so its saga reacts in the
- * same drain. Every failed attempt is handed to {@code commandFailures}.
+ * same drain. Every failed attempt and every give-up, saga-scoped or not, goes to the open {@link
+ * Recording}.
  *
  * <p>Outcome events ({@code specs/011-saga-outcome-events}) of committed batches are collected for
  * {@link EventResult#outcomeEvents()} instead of being queued: the runtime hands them to no saga.
  */
 final class LoopBackTransport implements EventDispatcher, Outbox {
 
-  /** Most deliveries one drain makes before it assumes sagas are feeding each other forever. */
+  /** Default of the most deliveries one drain makes before it assumes sagas feed each other. */
   static final int MAX_DELIVERIES = 10_000;
 
   private final int outboxCommandAttempts;
+  private final int maxDeliveries;
   private final Deque<Object> queue = new ArrayDeque<>();
   private final List<OutgoingMessages> staged = new ArrayList<>();
   private final List<SagaOutcome> outcomes = new ArrayList<>();
   private final ScheduledMessages scheduled;
   private final MetadataAccessor metadataAccessor;
+  private final FixtureCommandInterceptor interceptor;
+  private final ThreadLocal<Boolean> draining = ThreadLocal.withInitial(() -> false);
+  private volatile Recording recording;
 
   /**
-   * @param outboxCommandAttempts attempts of a failing outbox command before it is reported; at
+   * @param outboxCommandAttempts attempts of a failing outbox command before it is given up on; at
    *     least 1
+   * @param maxDeliveries most deliveries of one drain; at least 1
    * @param scheduled where deadlines and scheduled commands wait until due (017)
    * @param metadataAccessor captures the metadata of an event published outside any unit of work
    *     (019)
+   * @param interceptor told when an outbox command is being delivered
    */
   LoopBackTransport(
-      int outboxCommandAttempts, ScheduledMessages scheduled, MetadataAccessor metadataAccessor) {
+      int outboxCommandAttempts,
+      int maxDeliveries,
+      ScheduledMessages scheduled,
+      MetadataAccessor metadataAccessor,
+      FixtureCommandInterceptor interceptor) {
     this.outboxCommandAttempts = outboxCommandAttempts;
+    this.maxDeliveries = maxDeliveries;
     this.scheduled = scheduled;
     this.metadataAccessor = metadataAccessor;
+    this.interceptor = interceptor;
   }
 
   @Override
@@ -143,105 +157,151 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
     return taken;
   }
 
+  /** Opens {@code opened} as the recording deliveries report into; {@code null} closes it. */
+  void record(Recording opened) {
+    this.recording = opened;
+  }
+
   /**
-   * Delivers everything queued, including what the deliveries queue in turn.
-   *
-   * @param reports receives the report of every delivered event
-   * @param commandFailures receives the exception of every failed attempt of an outbox command
+   * @return whether this thread is draining
    */
-  void drain(
-      SagaRuntime runtime,
-      FixtureCommandInterceptor interceptor,
-      Consumer<HandlingReport> reports,
-      Consumer<RuntimeException> commandFailures) {
-    int deliveries = 0;
-    Object next;
-    while ((next = poll()) != null) {
-      if (++deliveries > MAX_DELIVERIES) {
-        throw new IllegalStateException(
-            "more than "
-                + MAX_DELIVERIES
-                + " messages were delivered for one"
-                + " event; do two sagas keep triggering each other?");
-      }
-      if (next instanceof QueuedCommand queued) {
-        deliverCommand(runtime, interceptor, queued.command(), queued.metadata(), commandFailures);
-      } else {
-        reports.accept(runtime.receive((EventDelivery) next));
-      }
+  boolean isDraining() {
+    return draining.get();
+  }
+
+  /** Forgets everything queued, staged and collected. */
+  synchronized void clear() {
+    queue.clear();
+    staged.clear();
+    outcomes.clear();
+  }
+
+  /**
+   * Delivers everything queued, including what the deliveries queue in turn; returns at once on a
+   * thread that is already draining.
+   *
+   * @throws IllegalStateException after more than {@code maxDeliveries} deliveries
+   */
+  void drain(EventReceiver events, CommandReceiver commands) {
+    if (draining.get()) {
+      return;
     }
-    synchronized (this) {
-      staged.clear();
+    draining.set(true);
+    try {
+      drainQueue(events, commands);
+    } finally {
+      draining.set(false);
     }
   }
 
   /**
    * Delivers every scheduled message due at {@code now}, earliest first, each followed by a {@link
    * #drain}, until none is due ({@code specs/017-saga-deadlines} contracts/fixture.md): deadlines
-   * to the runtime, scheduled commands to its {@code CommandReceiver}.
+   * to the event receiver, scheduled commands to the command receiver. Returns at once on a thread
+   * that is already draining.
    */
-  void deliverDue(
-      SagaRuntime runtime,
-      FixtureCommandInterceptor interceptor,
-      Supplier<Instant> now,
-      Consumer<HandlingReport> reports,
-      Consumer<RuntimeException> commandFailures) {
-    drain(runtime, interceptor, reports, commandFailures);
+  void deliverDue(EventReceiver events, CommandReceiver commands, Supplier<Instant> now) {
+    if (draining.get()) {
+      return;
+    }
+    draining.set(true);
+    try {
+      drainQueue(events, commands);
+      int deliveries = 0;
+      Optional<ScheduledMessages.Due> due;
+      while ((due = scheduled.takeDue(now.get())).isPresent()) {
+        ScheduledMessage message = due.get().message();
+        if (++deliveries > maxDeliveries) {
+          throw new IllegalStateException(
+              "more than "
+                  + maxDeliveries
+                  + " scheduled messages came due at "
+                  + now.get()
+                  + "; does a timeout step keep re-arming its deadline with no duration?; last: "
+                  + message.payload().getClass().getName());
+        }
+        SagaMetadata metadata = due.get().metadata();
+        if (message.kind() == MessageKind.COMMAND) {
+          deliverCommand(
+              commands, new OutgoingCommand(message.commandId(), message.payload()), metadata);
+        } else {
+          report(events.receive(new EventDelivery(message.payload(), null, metadata)));
+        }
+        drainQueue(events, commands);
+      }
+    } finally {
+      draining.set(false);
+    }
+  }
+
+  private void drainQueue(EventReceiver events, CommandReceiver commands) {
     int deliveries = 0;
-    Optional<ScheduledMessages.Due> due;
-    while ((due = scheduled.takeDue(now.get())).isPresent()) {
-      if (++deliveries > MAX_DELIVERIES) {
+    Object next;
+    while ((next = poll()) != null) {
+      if (++deliveries > maxDeliveries) {
         throw new IllegalStateException(
             "more than "
-                + MAX_DELIVERIES
-                + " scheduled messages came due at "
-                + now.get()
-                + "; does a timeout step keep re-arming its deadline with no duration?");
+                + maxDeliveries
+                + " messages were delivered for one"
+                + " event; do two sagas keep triggering each other?; last: "
+                + typeOf(next));
       }
-      ScheduledMessage message = due.get().message();
-      SagaMetadata metadata = due.get().metadata();
-      if (message.kind() == MessageKind.COMMAND) {
-        deliverCommand(
-            runtime,
-            interceptor,
-            new OutgoingCommand(message.commandId(), message.payload()),
-            metadata,
-            commandFailures);
+      if (next instanceof QueuedCommand queued) {
+        deliverCommand(commands, queued.command(), queued.metadata());
       } else {
-        reports.accept(runtime.receive(new EventDelivery(message.payload(), null, metadata)));
+        report(events.receive((EventDelivery) next));
       }
-      drain(runtime, interceptor, reports, commandFailures);
+    }
+  }
+
+  private static String typeOf(Object queued) {
+    Object payload =
+        queued instanceof QueuedCommand command
+            ? command.command().command()
+            : ((EventDelivery) queued).event();
+    return payload.getClass().getName();
+  }
+
+  private void report(HandlingReport report) {
+    Recording open = recording;
+    if (open != null) {
+      open.report(report);
     }
   }
 
   /**
-   * Delivers {@code command} until it is handled or given up on; reports a given-up saga-scoped
-   * command.
+   * Delivers {@code command} until it is handled or given up on; records a give-up and reports a
+   * given-up saga-scoped command to its saga.
    */
   private void deliverCommand(
-      SagaRuntime runtime,
-      FixtureCommandInterceptor interceptor,
-      OutgoingCommand command,
-      SagaMetadata metadata,
-      Consumer<RuntimeException> commandFailures) {
+      CommandReceiver commands, OutgoingCommand command, SagaMetadata metadata) {
     for (int attempt = 1; ; attempt++) {
-      RuntimeException failure = attempt(runtime, interceptor, command, metadata);
+      RuntimeException failure = attempt(commands, command, metadata);
       if (failure == null) {
         return;
       }
-      commandFailures.accept(failure);
+      Recording open = recording;
+      if (open != null) {
+        open.commandFailed(failure);
+      }
       boolean isFinal = FailureClassification.of(failure) == FailureClassification.FINAL;
       if (isFinal || attempt >= outboxCommandAttempts) {
+        FailureClassification classification =
+            isFinal ? FailureClassification.FINAL : FailureClassification.EXHAUSTED;
+        if (open != null) {
+          open.setAside(
+              new CommandSetAside(
+                  command.command().getClass(),
+                  command.commandId(),
+                  classification,
+                  failure.getClass().getName(),
+                  attempt));
+        }
         if (command.commandId().sagaScoped()) {
-          runtime
-              .commandReceiver()
-              .receiveFailure(
-                  new CommandFailure(
-                      command.commandId(),
-                      isFinal ? FailureClassification.FINAL : FailureClassification.EXHAUSTED,
-                      failure.getClass().getName(),
-                      attempt),
-                  transaction -> {});
+          commands.receiveFailure(
+              new CommandFailure(
+                  command.commandId(), classification, failure.getClass().getName(), attempt),
+              transaction -> {});
         }
         return;
       }
@@ -251,18 +311,12 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
   /**
    * @return the failure of one delivery of {@code command}, or {@code null} if it was handled
    */
-  private static RuntimeException attempt(
-      SagaRuntime runtime,
-      FixtureCommandInterceptor interceptor,
-      OutgoingCommand command,
-      SagaMetadata metadata) {
+  private RuntimeException attempt(
+      CommandReceiver commands, OutgoingCommand command, SagaMetadata metadata) {
     interceptor.deliveringOutbox(true);
     try {
-      runtime
-          .commandReceiver()
-          .receive(
-              new OutboxCommand(
-                  command.commandId(), command.command(), transaction -> {}, metadata));
+      commands.receive(
+          new OutboxCommand(command.commandId(), command.command(), transaction -> {}, metadata));
       return null;
     } catch (RuntimeException failure) {
       return failure;

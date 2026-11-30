@@ -25,6 +25,7 @@ public final class EventResult {
   private final List<RuntimeException> outboxFailures;
   private final List<FixtureLogger.Logged> logged;
   private final List<SagaOutcome> outcomeEvents;
+  private final List<CommandSetAside> setAside;
 
   EventResult(
       Object event,
@@ -35,7 +36,8 @@ public final class EventResult {
       List<InstanceView> touched,
       List<RuntimeException> outboxFailures,
       List<FixtureLogger.Logged> logged,
-      List<SagaOutcome> outcomeEvents) {
+      List<SagaOutcome> outcomeEvents,
+      List<CommandSetAside> setAside) {
     this.event = event;
     this.reports = List.copyOf(reports);
     this.commands = List.copyOf(commands);
@@ -45,6 +47,7 @@ public final class EventResult {
     this.outboxFailures = List.copyOf(outboxFailures);
     this.logged = List.copyOf(logged);
     this.outcomeEvents = List.copyOf(outcomeEvents);
+    this.setAside = List.copyOf(setAside);
   }
 
   /** The published event. */
@@ -60,9 +63,12 @@ public final class EventResult {
     return reports;
   }
 
-  /** The results of the published event itself: one per saga type and instance it reached. */
+  /**
+   * The results of the published event itself: one per saga type and instance it reached; for an
+   * action, time or an operator, those of the first delivery, or none if nothing was delivered.
+   */
   public List<SagaHandlingResult> results() {
-    return reports.get(0).results();
+    return reports.isEmpty() ? List.of() : reports.get(0).results();
   }
 
   /**
@@ -113,6 +119,11 @@ public final class EventResult {
    */
   public List<RuntimeException> outboxFailures() {
     return outboxFailures;
+  }
+
+  /** The outbox commands whose delivery was given up on, saga-scoped or not, in order. */
+  List<CommandSetAside> setAside() {
+    return setAside;
   }
 
   /**

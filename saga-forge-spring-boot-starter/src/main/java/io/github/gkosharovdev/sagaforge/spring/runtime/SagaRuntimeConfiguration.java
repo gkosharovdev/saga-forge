@@ -95,6 +95,7 @@ public class SagaRuntimeConfiguration {
       ObjectProvider<DomainTypes> domainTypes,
       ObjectProvider<AggregateEventSource> eventSources,
       ObjectProvider<MetadataAccessor> metadataAccessor,
+      ObjectProvider<SagaRuntimeCustomizer> customizers,
       Environment environment) {
     properties.validate();
     StorageDetection detection = new StorageDetection(beanFactory.getBeanClassLoader());
@@ -150,6 +151,7 @@ public class SagaRuntimeConfiguration {
     metadataAccessor.ifAvailable(builder::metadataAccessor);
     SagaForgeTelemetry resolved = telemetry.getIfAvailable(SagaForgeTelemetry::none);
     builder.openTelemetry(resolved.openTelemetry()).telemetry(resolved.settings());
+    customizers.orderedStream().forEach(customizer -> customizer.customize(builder));
     return builder.build();
   }
 

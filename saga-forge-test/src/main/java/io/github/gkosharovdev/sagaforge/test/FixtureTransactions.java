@@ -2,31 +2,24 @@ package io.github.gkosharovdev.sagaforge.test;
 
 import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
 import io.github.gkosharovdev.sagaforge.core.spi.TransactionBoundary;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 
 /**
- * The fixture's local transactions: one per thread, never nested. Participants are snapshotted at
- * {@code begin()} and restored on rollback; commit and rollback callbacks let the fixture keep what
- * a committed unit of work did and drop what a rolled-back attempt did (research §3, §6).
+ * The fixture's local transactions: one per thread, never nested. A {@link
+ * InMemorySagaInfrastructure.Snapshot} is taken at {@code begin()} and restored on rollback, so a
+ * rolled-back attempt leaves nothing behind (research §3, §6).
  */
 final class FixtureTransactions implements TransactionBoundary {
 
-  /** State that rolls back with a transaction. */
-  interface Participant {
-
-    Object snapshot();
-
-    void restore(Object snapshot);
-  }
-
-  private final List<Participant> participants = new CopyOnWriteArrayList<>();
+  private final Supplier<InMemorySagaInfrastructure.Snapshot> snapshots;
   private final ThreadLocal<Transaction> active = new ThreadLocal<>();
 
-  void participant(Participant participant) {
-    participants.add(participant);
+  /**
+   * @param snapshots takes the snapshot a transaction restores on rollback
+   */
+  FixtureTransactions(Supplier<InMemorySagaInfrastructure.Snapshot> snapshots) {
+    this.snapshots = snapshots;
   }
 
   @Override
@@ -36,11 +29,7 @@ final class FixtureTransactions implements TransactionBoundary {
           "a transaction is already active on this thread; the saga test fixture"
               + " never suspends one");
     }
-    List<Object> snapshots = new ArrayList<>();
-    for (Participant participant : participants) {
-      snapshots.add(participant.snapshot());
-    }
-    Transaction transaction = new Transaction(snapshots);
+    Transaction transaction = new Transaction(snapshots.get());
     active.set(transaction);
     return transaction;
   }
@@ -50,29 +39,14 @@ final class FixtureTransactions implements TransactionBoundary {
     return Optional.ofNullable(active.get());
   }
 
-  /** The transaction active on this thread, with its callbacks. */
-  Optional<Transaction> active() {
-    return Optional.ofNullable(active.get());
-  }
-
   final class Transaction implements LocalTransaction {
 
-    private final List<Object> snapshots;
-    private final List<Runnable> onCommit = new ArrayList<>();
-    private final List<Runnable> onRollback = new ArrayList<>();
+    private final InMemorySagaInfrastructure.Snapshot snapshot;
     private boolean rollbackOnly;
     private boolean ended;
 
-    private Transaction(List<Object> snapshots) {
-      this.snapshots = snapshots;
-    }
-
-    void onCommit(Runnable callback) {
-      onCommit.add(callback);
-    }
-
-    void onRollback(Runnable callback) {
-      onRollback.add(callback);
+    private Transaction(InMemorySagaInfrastructure.Snapshot snapshot) {
+      this.snapshot = snapshot;
     }
 
     @Override
@@ -83,7 +57,6 @@ final class FixtureTransactions implements TransactionBoundary {
         throw new IllegalStateException("the transaction is rollback-only; it was rolled back");
       }
       end();
-      onCommit.forEach(Runnable::run);
     }
 
     @Override
@@ -112,11 +85,8 @@ final class FixtureTransactions implements TransactionBoundary {
     }
 
     private void rollBack() {
-      for (int i = participants.size() - 1; i >= 0; i--) {
-        participants.get(i).restore(snapshots.get(i));
-      }
+      snapshot.restore();
       end();
-      onRollback.forEach(Runnable::run);
     }
 
     private void end() {
