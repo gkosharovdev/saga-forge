@@ -285,6 +285,23 @@
 - With 019 (process metadata) the whole build, container suites included (`mvn -Pcontainer-tests verify`), passed on
   2026-11-27 (2,424 tests, 0 failures; 8 skipped, among them `TelemetryOverheadTest` and the five Modulith scheduling cases); the release build `-P release`
   with Javadoc also passes.
+- Implemented and tested, including container suites, added by `specs/020-spring-context-tests` (closes G-009-01; DEC-020-01:
+  in-memory Saga Forge storage is test scope only): Spring context tests without a database. New module
+  `saga-forge-spring-boot-test` (starter plus `saga-forge-test`): `@AutoConfigureSagaForgeTest` (a `ContextCustomizerFactory`
+  and a reset `TestExecutionListener`) or `SagaForgeTestMode.initializer()` registers the marker bean `sagaForgeTestMode`;
+  an `AutoConfigurationImportFilter` then drops the starter's storage, transport, Modulith-interop and transaction
+  configurations, and `SagaForgeTestAutoConfiguration` (before Boot's `TransactionAutoConfiguration`) supplies storage,
+  context store, a transaction-aware dispatcher and outbox (delivery after commit on the committing thread,
+  `SynchronousDelivery`, at most 10,000 per call), `TestTransactionBoundary` (joins the context's transaction manager,
+  `REQUIRES_NEW` while delivering, snapshot restore on rollback, serialised with a 10 s timeout), an in-memory
+  `PlatformTransactionManager` only when the application has none, a `@Primary` `FixtureClock` and an attached
+  `SagaFixture`; application `StorageProvider`/`SagaContextStore`/`EventDispatcher`/`Outbox`/`MessageStore` beans fail
+  startup. `saga-forge-test` gains `InMemorySagaInfrastructure` (its plug-ins for a host-assembled runtime),
+  `SagaFixture.whenInvoking`/`reset`, `Then.expectCommandSetAside`, and `instance(...)` failing on an ambiguous lookup.
+  The starter gains `SagaRuntimeCustomizer`. Both Spring examples ship an `OrderApplicationContextTest` (no database);
+  guide page `docs/guide/spring-context-tests.md`.
+- With 020 (Spring context tests) the whole build, container suites included (`mvn -Pcontainer-tests verify`), passed on
+  2026-11-30 (2,499 tests, 0 failures; 8 skipped, as with 019); the release build `-P release` with Javadoc also passes.
 - Released to Maven Central (memory.md DEC-REL-01): Apache-2.0, `release` profile in the root POM, `release.yml`
   publishes on a `vX.Y.Z` tag. Published: core, runtime, test, transport-inmemory, storage-postgres, starter (plus the
   test jars of core, runtime and the transport). Keep the release build green: `mvn -P release -Dgpg.skip -DskipTests
@@ -332,7 +349,12 @@
   in scope — do not add RabbitMQ, SQS, etc. without an explicit decision to expand scope.
 - `saga-forge-test` — the saga test fixture (009), test scope for applications; depends on `saga-forge-core` and
   `saga-forge-runtime` only (no Spring, storage or transport). Public API in `io.github.gkosharovdev.sagaforge.test`;
-  its in-memory plug-ins are package-private there. See its `README.md`.
+  its in-memory plug-ins are package-private there, handed to host-assembled runtimes through `InMemorySagaInfrastructure`
+  (020). See its `README.md`.
+- `saga-forge-spring-boot-test` — Spring context tests without a database (020), test scope for applications; depends
+  on the starter and `saga-forge-test`, no storage, transport or JDBC. Public API: `AutoConfigureSagaForgeTest`,
+  `SagaForgeTestMode`; everything else package-private in `io.github.gkosharovdev.sagaforge.spring.test`. It adds no
+  in-memory double: every in-memory part comes from `saga-forge-test`'s `InMemorySagaInfrastructure`. See its `README.md`.
 - `saga-forge-jmolecules` — the jMolecules vocabulary (016): `JMoleculesDomainTypeResolver`; depends on
   `saga-forge-core` and `jmolecules-ddd` (events and cqrs artifacts optional). See its `README.md`.
 - `saga-forge-example` — `OrderProcessingSaga` is the canonical reference pattern; keep it in sync with
@@ -472,7 +494,7 @@
   (G-003-24); the host applies `schema.sql`, no migration tool (G-003-25); `DataSource`/pool wiring belongs to
   the starter (G-003-26).
 
-- Saga test fixture (009), see memory.md G-009-01 to G-009-07: no Spring helper or test slice (G-009-01); its
+- Saga test fixture (009), see memory.md G-009-01 to G-009-07: the Spring helper and test slice are 020's `saga-forge-spring-boot-test` (G-009-01 closed); its
   in-memory plug-ins duplicate the runtime's test doubles (G-009-02); the value rule is duplicated from Postgres,
   guarded by a contract test (G-009-03); in record mode an outbox command still needs a registered handler class
   (G-009-04); aggregates without a no-argument constructor are shared, not copied (G-009-05); `Long` read-back as
@@ -520,6 +542,14 @@
   stored and shown unredacted (G-019-06); the relay duplicates the runtime's scope handling (G-019-07); the Spring
   example has no outbox command (G-019-08). MDC stays in the starter (Principle I); never add metadata to outcome events
   without revisiting D6.
+
+- Spring context tests (020), see memory.md G-020-01 to G-020-12: synchronous delivery hides relay timing (G-020-01);
+  the application's doubles are not rolled back (G-020-02); the runtime's test-jar doubles still duplicate the fixture's
+  (G-020-03, G-009-02); no application storage/outbox beans in test mode (G-020-04); Saga Forge transactions are
+  serialised (G-020-05); the `@SpringBootTest` path runs only through a hand-driven `TestContextManager` (G-020-06); a
+  non-primary `Clock` ignores the test clock (G-020-07); `@Async` listeners need a `SyncTaskExecutor` (G-020-08); a reset
+  restarts ids that stand-ins may key by (G-020-09); the starter's outbox post-processor strips a combined
+  dispatcher-and-outbox bean (G-020-10). Never add an in-memory storage outside test scope (DEC-020-01).
 
 - Versioned schema migrations (018), see memory.md G-018-01 to G-018-08: Flyway only, no Liquibase (G-018-01);
   detection cannot see data rewrites (G-018-02); snapshots taken on Postgres 16 (G-018-03); rolling-deploy compatibility

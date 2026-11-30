@@ -39,6 +39,7 @@ nav:
   - Vocabularies: vocabularies.md
   - Process metadata: metadata.md
   - Testing: testing.md
+  - Spring context tests: spring-context-tests.md
   - Operations: operations.md
   - Database schema: schema.md
   - Limitations: limitations.md

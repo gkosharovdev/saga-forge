@@ -410,6 +410,63 @@ public final class Then {
     return this;
   }
 
+  // --- outbox commands given up on (020)
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * No outbox command was given up on, whichever sent it: every one was handled within its attempts
+   * ({@code specs/020-spring-context-tests} FR-017a).
+   */
+  public Then expectNoCommandSetAside() {
+    List<CommandSetAside> actual = result.setAside();
+    if (!actual.isEmpty()) {
+      throw fail(
+          Messages.expectedActual(
+              "expected commands given up on",
+              "[]",
+              "given up on",
+              actual.stream().map(CommandSetAside::describe).toList()));
+    }
+    return this;
+  }
+
+  /**
+   * An outbox command of {@code commandType} was given up on with {@code classification}, whichever
+   * sent it, a saga or application code outside any saga ({@code specs/020-spring-context-tests}
+   * FR-017a).
+   *
+   * @param classification {@code FINAL} (a {@code FinalFailure}) or {@code EXHAUSTED} (every
+   *     attempt failed)
+   * @throws IllegalArgumentException if an argument is {@code null}, or {@code classification} is
+   *     neither {@code FINAL} nor {@code EXHAUSTED}
+   */
+  public Then expectCommandSetAside(Class<?> commandType, FailureClassification classification) {
+    if (commandType == null || classification == null) {
+      throw new IllegalArgumentException("commandType and classification must not be null");
+    }
+    if (classification != FailureClassification.FINAL
+        && classification != FailureClassification.EXHAUSTED) {
+      throw new IllegalArgumentException(
+          "a command is given up on as FINAL or EXHAUSTED, not " + classification);
+    }
+    List<CommandSetAside> actual = result.setAside();
+    boolean found =
+        actual.stream()
+            .anyMatch(
+                setAside ->
+                    setAside.commandType().equals(commandType)
+                        && setAside.classification() == classification);
+    if (!found) {
+      throw fail(
+          Messages.expectedActual(
+              "expected given up on",
+              commandType.getSimpleName() + " (" + classification + ")",
+              "given up on",
+              actual.stream().map(CommandSetAside::describe).toList()));
+    }
+    return this;
+  }
+
   // --- operations (015)
   // ---------------------------------------------------------------------------------------------
 

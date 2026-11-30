@@ -18,7 +18,7 @@ import java.util.Set;
  * while waiting. They roll back with the transaction that stored or cancelled them. Same rules as
  * the in-memory transport's message store (G-009-02).
  */
-final class ScheduledMessages implements FixtureTransactions.Participant {
+final class ScheduledMessages implements Participant {
 
   private enum State {
     WAITING,

@@ -17,7 +17,7 @@ import java.util.Set;
  * that mutates it in a rolled-back unit of work leaves the stored one untouched; an aggregate class
  * without a no-argument constructor is shared instead of copied (G-009-05).
  */
-final class AggregateStore implements AggregateResolver, FixtureTransactions.Participant {
+final class AggregateStore implements AggregateResolver, Participant {
 
   private record Key(Class<?> type, Object id) {}
 

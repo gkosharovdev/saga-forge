@@ -1040,7 +1040,9 @@ Noted only; nothing is bumped until the starter feature decides.
 - **Remark**: build the helper on the starter's host SPIs (`SpringSagaObjectProvider`, `SpringHandlerInstanceProvider`,
   `SpringHandlerParameterResolver`, `SpringDataAggregateResolver`) rather than a parallel lookup; decide it together
   with Spring Modulith `Scenario` support (G-008-01) so the two do not compete.
-- **Status**: open (deferred).
+- **Status**: closed by 020 (`specs/020-spring-context-tests`): `saga-forge-spring-boot-test` runs the starter's
+  assembly with Saga Forge's storage and transport in memory (`@AutoConfigureSagaForgeTest`, `SagaForgeTestMode`) and
+  exposes an attached `SagaFixture`; Modulith's `Scenario` stays a recipe for asynchronous listeners (G-020-08).
 
 ### G-009-02: The fixture's in-memory plug-ins duplicate the runtime's test doubles
 - **Description**: `saga-forge-test` ships its own in-memory transaction boundary, storage provider and context store as
@@ -1165,6 +1167,13 @@ was kept out of the library are in `.specify/memory/roadmap.md`:
 8. 018 versioned schema migrations (G-003-25) - done 2026-11-27 (`specs/018-versioned-schema-migrations`)
 9. 019 process metadata (G-ADOPT-05) - done 2026-11-27 (`specs/019-process-metadata`)
 10. 020 Spring context tests without a database (G-009-01; needs a scope decision, Principle IV)
+11. 021 sender-supplied command identity: idempotency keys for `send` and keyed `schedule` (G-ADOPT-06, G-ADOPT-09)
+12. 022 failure policy for outbox commands: classification by exception type, per-command retry budget, failure
+    reports (cause types, non-saga commands), Resilience4j interplay (G-ADOPT-08, G-ADOPT-10 to G-ADOPT-13)
+13. 015b retry a failed saga from its failed step (G-015-01), moved after 022: booking-service does not need it
+
+Order revised 2026-11-27 (user) after booking-service's 0.5.0 assessment: 021 and 022 remove the workarounds that are
+awkward in client code; 015b follows. The assessment recommends migrating on 0.5.0 now.
 
 Order revised 2026-11-26 (user): 014, then 016, then 015b. booking-service needs deadlines, so it runs Saga Forge's
 own log beside Modulith's registry (`modulith-interop=false`).
@@ -1345,7 +1354,20 @@ in production.
 - **Origin**: booking-service feedback D1 to D5 (2026-11-19), `.specify/memory/roadmap.md`.
 - **Status**: open (doc fix in `docs/guide/`, `docs/agents/saga-forge/SKILL.md`, `docs/agents/AGENTS-snippet.md`).
   Point (1) is in the skill and the AGENTS snippet since 011; point (4) for outcome events in `docs/guide/operations.md`
-  "Outcome events"; the rest is open.
+  "Outcome events"; the rest is open. Re-raised by the 0.5.0 assessment (SF-18, 2026-11-27): D2 and D3 are still not
+  stated as rules in the guide.
+
+### G-DOC-05: Documentation points from the booking-service 0.5.0 assessment
+- **Description**: (1) SF-17: the guide does not say what the inbound route does with an event published through
+  Spring's `ApplicationEventPublisher` inside a unit of work. `InboundSagaEventListener`'s Javadoc says that inside a
+  saga unit of work it is recorded there, like `DomainEvents.record` (no extra poll); whether an outbox command
+  handler's own unit of work counts as "inside" must be confirmed before the guide states it (latency of every
+  outbox hop depends on it). (2) SF-18: `SagaStatus.COMPENSATION_FAILED`'s Javadoc says "Named COMPENSATION_FAILED
+  before 0.2.0"; it should say `REQUIRES_INTERVENTION`. (3) The guide says events are harvested "after each aggregate
+  command handler"; it should add, as `AggregateEventSource`'s Javadoc does, that service handlers are not harvested.
+  (4) The "Limitations (0.4.0)" heading: fixed by the release workflow's PR #31.
+- **Origin**: booking-service 0.5.0 assessment SF-17, SF-18 (2026-11-27).
+- **Status**: open (doc fix, no spec; take with G-DOC-03).
 
 ## Adopter feedback (booking-service, 2026-11-19)
 
@@ -1400,14 +1422,101 @@ Gaps found by the first migration attempt. Feature briefs and the verdict on eac
 ### G-ADOPT-06: `CommandId` is random outside a saga step
 - **Description**: `CommandId.unscoped` is random, so a command sent while handling a delivered message outside a
   saga (a policy) gets no stable identity, though one could be derived from the message id.
-- **Origin**: booking-service feedback SF-9 (W14).
-- **Status**: open (roadmap, later).
+  Checked against 0.5.0 (2026-11-27): `send` outside a saga takes `CommandId.unscoped` (`BoundUnitOfWork.nextCommandId`)
+  and `schedule` a message id built from the random unit-of-work id (`UnitOfWork.nextScheduledMessageId`), so a policy
+  that is redelivered (an `@ApplicationModuleListener`, at least once) appends a second message the store cannot
+  recognise. The relay itself is safe: an outbox command is marked consumed inside its handler's transaction. The
+  message id cannot be derived from a Modulith delivery either, since Saga Forge never sees Modulith's publication id,
+  so the identity has to come from the sender. The adopter's interim convention (every scheduled command carries its
+  `dueAt`, the aggregate ignores a stale one) does not stop two commands scheduled for the same due time (a reminder
+  sent twice), and handlers keep two idempotency paths (`commandId.value()` from sagas, a business key from policies).
+- **Origin**: booking-service feedback SF-9 (W14); 0.5.0 assessment SF-15 (2026-11-27), see G-ADOPT-09.
+- **Status**: open, roadmap 021 (sender-supplied command identity, with G-ADOPT-09), next after 020.
 
 ### G-ADOPT-07: An instance has exactly one association
 - **Description**: the association is set at start and cannot be extended, so every event a saga reacts to must carry
   that value. The `saga_association` table already allows several rows per instance.
 - **Origin**: booking-service feedback SF-13.
 - **Status**: open (roadmap, later: `SagaLifecycle.associateWith`).
+
+### G-ADOPT-08: Failures are classified only by marker interfaces
+- **Description**: `FailureClassification.of` walks the cause chain for `TransientFailure`/`FinalFailure` only;
+  `@RetryPolicy` has `retryOn` but no final list, and there is no classifier SPI. A domain that depends only on
+  jMolecules cannot implement `core.failure.FinalFailure`, so an unmarked business rejection in an outbox command
+  handler counts as transient-by-default on the relay and is retried `max-attempts` times (about 4 to 5 minutes with
+  the defaults) before the sender compensates. Interim: every service handler catches the domain's rejection and
+  rethrows an application exception that implements `FinalFailure` with the domain exception as its cause. The same
+  reasoning as 016: a pure domain should not need Saga Forge types.
+- **Origin**: booking-service 0.5.0 assessment SF-14 (2026-11-27).
+- **Status**: open, roadmap 022 (failure policy for outbox commands).
+
+### G-ADOPT-09: Scheduled commands cannot be keyed by the sender
+- **Description**: `CommandGateway.schedule(command, Instant)` returns a generated `ScheduledCommandId`; there is no
+  caller-supplied key, no schedule-if-absent, no reschedule (move the due time) and no cancel by key. A redelivered
+  policy schedules twice, and the id must be stored on the aggregate to be cancelled later. Same root cause as
+  G-ADOPT-06.
+- **Origin**: booking-service 0.5.0 assessment SF-15 (their fit-check item R6, not built in 0.5.0).
+- **Status**: open, roadmap 021 (with G-ADOPT-06).
+
+### G-ADOPT-10: One transport-wide retry budget for every outbox command
+- **Description**: `saga-forge.transport.max-attempts`, `initial-backoff` and `max-backoff` are global. A remote payment
+  provider needs minutes; a local aggregate command needs almost none. Sizing the budget for the remote call forces
+  every other handler to classify its failures explicitly (G-ADOPT-08).
+- **Origin**: booking-service 0.5.0 assessment SF-16.
+- **Status**: open, roadmap 022.
+
+### G-ADOPT-11: Interplay with Resilience4j is undocumented and untested
+- **Description**: applications that already use Resilience4j meet four overlaps: (1) retries multiply, Resilience4j
+  attempts times relay attempts (or times `@RetryPolicy` attempts), and Resilience4j waits sleep inside the handler's
+  transaction, holding it and the instance lock; (2) two sources decide retryability (`retryExceptions`/
+  `ignoreExceptions` and Saga Forge's classification) and can disagree; (3) step `@RetryPolicy` and Resilience4j are
+  two in-process retry mechanisms, the difference (step retry rolls back and re-runs the whole unit of work) is not
+  stated; (4) look-alike annotations (`@RetryPolicy` beside `@Retry`). They also fit: an open circuit breaker fails
+  fast with `CallNotPermittedException`, which, classified transient, lets the relay back off durably. Unverified:
+  whether Resilience4j advice runs on a `@CommandHandler` at all, which depends on the runtime invoking the Spring
+  proxy (Boot's class proxies suggest yes; no test covers it).
+- **Origin**: user discussion, 2026-11-27.
+- **Status**: open, roadmap 022: classifier SPI open to a starter adapter that classifies `CallNotPermittedException`
+  and `BulkheadFullException` transient when Resilience4j is on the class path (never mapping `ignoreExceptions` to
+  final: it means "do not retry or count", not "business rejection"); a guide recipe "Resilience4j inside a command
+  handler" (timeouts and breakers yes, long retries no, the multiplication rule); a test that Resilience4j advice runs
+  on a handler bean. Retry attributes stay framework-owned, never an alias of a Resilience4j annotation. 020 (T044,
+  amended 2026-11-30) proves the generic part, that advice on a proxied handler bean runs, and records the JDK-proxy
+  outcome; 022 keeps the Resilience4j-specific test and adapter. Result (`TestModeHandlerProxyTest`): CGLIB-proxied
+  handler beans run their advice once per handling and an `@Transactional` handler joins the unit of work's
+  transaction; a JDK interface proxy is accepted at startup but the first handling fails with
+  `BeanNotOfRequiredTypeException` naming the bean, since handler beans are looked up by class.
+
+### G-ADOPT-12: A command failure records only the outermost exception's type
+- **Description**: the relay builds `CommandFailure` with `failure.getClass().getName()` (`Relay.report`), and
+  `CompensationTrigger`/`OutcomeTrigger` carry that string only, never the exception or its causes. A handler that
+  wraps a domain rejection to mark it `FinalFailure` (the G-ADOPT-08 interim) therefore reports the wrapper's type, so a
+  compensation cannot map on the domain type; proxies that wrap checked exceptions (Spring's
+  `UndeclaredThrowableException`) hide it the same way. booking-service maps wrapper names back to domain types in a
+  `RejectionReasons` table. The advice "map through `getCause()`" given on 2026-11-27 was wrong: no exception object is
+  available there.
+- **Origin**: booking-service SF-19 (2026-11-30); confirmed in source.
+- **Status**: open, roadmap 022: record the cause chain's types (outermost first), or the type that decided the
+  classification, beside `causeType`; with a classifier no wrapper is needed in the first place.
+
+### G-ADOPT-13: A non-saga outbox command that fails for good is reported to no one
+- **Description**: the relay reports a failed command only when its `CommandId` is saga-scoped (`Relay.reportable`);
+  any other outbox command is set aside, visible only to operators, telemetry (`saga_forge.command.failures`) and the
+  transport's set-aside queries. A policy that sends an outbox command cannot learn that it was rejected. booking-service's
+  interim is immediate (in-unit-of-work) delivery, which has a trap: outside a saga `send` runs in a standalone unit of
+  work that joins the caller's Spring transaction (`SpringTransactionBoundary`, `PROPAGATION_REQUIRED`), and a failing
+  handler marks it rollback-only before rethrowing (`EngineCommandGateway.sendWithin`), so a transactional
+  `@ApplicationModuleListener` that catches the rejection cannot record it in the same transaction (reasoned from code;
+  no test). The interim that works today without that trap: the handler records the rejection as a domain event instead
+  of throwing (as `Order` records `StockUnavailableEvent`).
+- **Origin**: booking-service SF-20 (2026-11-30); confirmed in source. Relates to G-DOC-03 point (3), which applies
+  outside sagas as well.
+- **Status**: open, roadmap 022: report a non-saga command's final failure to the application, as a framework event
+  delivered like outcome events, carrying 021's sender key so the sender can correlate it. 020 (amended 2026-11-30)
+  tests the rollback-only trap under Postgres (T043) and in test mode (T021 (d)), and lets a context test see a
+  set-aside non-saga command (`expectCommandSetAside`, FR-017a). Confirmed 2026-11-30: `ImmediateSendRollbackContainerTest`
+  (starter, Postgres) and `TestModeTransactionsTest` (d) (both transaction managers) both end in
+  `UnexpectedRollbackException` when a transactional caller swallows a failing immediate send.
 
 ## Saga outcome events (011)
 
@@ -1913,3 +2022,113 @@ Gaps found by the first migration attempt. Feature briefs and the verdict on eac
   `sagas` endpoint without redaction or a switch to hide them (relates to G-ADOPT-03).
 - **Origin**: `specs/019-process-metadata/spec.md` D10.
 - **Status**: open (add an exposure switch if a user needs one).
+
+## Spring context tests (020)
+
+### DEC-020-01: In-memory Saga Forge storage is test-scope only
+- **Decision (user, 2026-11-27)**: roadmap 020 may ship in-memory storage, context store and message log for Spring
+  context tests, as test-scope code only (Constitution Principle IV). It lives in the new `saga-forge-spring-boot-test`
+  module (over the starter and `saga-forge-test`, which stays Spring-free). It is never a `saga-forge.storage.type`
+  value, never chosen by the starter's detection, and switched on only by the test mode. When the application has no
+  transaction manager, the test mode supplies an in-memory one. The application's own repositories stay the
+  application's.
+- **Origin**: `specs/020-spring-context-tests/spec.md` D1 to D3.
+
+### G-020-01: Synchronous delivery hides the relay's timing and ordering
+- **Description**: the test mode delivers on the committing thread right after commit, so a Spring context test never
+  sees poll latency, per-aggregate ordering across concurrent callers, leasing, redelivery after a crash or the relay's
+  backoff. Container suites remain the evidence for those.
+- **Origin**: `specs/020-spring-context-tests/research.md` R7.
+- **Status**: accepted (by design, D5).
+
+### G-020-02: The application's own test doubles are not rolled back
+- **Description**: the in-memory transaction manager and the test boundary restore only Saga Forge's state. An
+  application double (for example a Spring Data map repository) keeps its writes after a rollback.
+- **Origin**: `specs/020-spring-context-tests/research.md` R5, R13.
+- **Status**: accepted (document it in the guide).
+
+### G-020-03: G-009-02 remains after 020
+- **Description**: 020 reuses the fixture's in-memory parts through `InMemorySagaInfrastructure` and adds no third copy,
+  but the runtime's test-jar doubles are still a second copy (Maven cycle).
+- **Origin**: `specs/020-spring-context-tests/spec.md` D4.
+- **Status**: open (with G-009-02); roadmap "Later": testing follow-ups from 020.
+
+### G-020-04: No application storage, message store or outbox beans in test mode
+- **Description**: an application bean of type `StorageProvider`, `SagaContextStore`, `EventDispatcher`, `Outbox` or
+  `MessageStore` fails a test-mode context (FR-011). Decorating the outbox is possible only through the starter's own
+  post-processing.
+- **Origin**: `specs/020-spring-context-tests/research.md` R12.
+- **Status**: open (add a decorator hook if a user needs one); roadmap "Later": testing follow-ups from 020.
+
+### G-020-05: Saga Forge transactions are serialised in test mode
+- **Description**: the in-memory rollback restores a snapshot, which is not isolated between concurrent transactions,
+  so `TestTransactionBoundary` serialises Saga Forge transactions across threads with a 10-second acquisition timeout.
+  Concurrency behaviour in a context test therefore differs from Postgres.
+- **Origin**: `specs/020-spring-context-tests/research.md` R7.
+- **Status**: accepted (revisit with per-transaction write sets if a user needs concurrent context tests).
+
+### G-020-06: The `@SpringBootTest` path is not run in this repository
+- **Description**: `@AutoConfigureSagaForgeTest` is exercised through a hand-driven `TestContextManager` and the
+  programmatic switch, because the repository cannot run `SpringExtension` (G-008-04). The guide's `@SpringBootTest`
+  snippet compiles but does not run here.
+- **Origin**: `specs/020-spring-context-tests/research.md` R14.
+- **Status**: open (with G-008-04); roadmap "Later": testing follow-ups from 020. Confirmed at implementation: `TestModeAnnotationTest` drives `TestContextManager`
+  by hand (customizer, reset listener, context cache); `AnnotatedSample` compiles and is the guide's snippet.
+
+### G-020-07: An application's non-primary `Clock` does not follow the test clock
+- **Description**: the test mode's `FixtureClock` is `@Primary`. Application code that injects another `Clock` by name
+  or qualifier sees real time, so its deadlines do not move with `whenTimeElapses`.
+- **Origin**: `specs/020-spring-context-tests/research.md` R8.
+- **Status**: accepted (document it in the guide).
+
+### G-020-08: Asynchronous application listeners run outside synchronous delivery
+- **Description**: synchronous delivery works on the calling thread. An `@Async` listener, including Spring Modulith's
+  `@ApplicationModuleListener`, runs on the application's task executor, so the call that published the event returns
+  before the listener and the saga work it causes (for example a policy that sends a command). A test either configures
+  a `SyncTaskExecutor` named `applicationTaskExecutor` or awaits the listener (Modulith's `Scenario`, G-008-01). The
+  test mode does not replace the executor itself.
+- **Origin**: `specs/020-spring-context-tests/research.md` R7a (amended 2026-11-30); booking-service's policies are
+  `@ApplicationModuleListener`s.
+- **Status**: accepted (guide recipe; revisit with an opt-in executor switch if adopters ask); Modulith `Scenario`
+  support is in roadmap "Later": testing follow-ups from 020.
+
+### G-020-09: A reset restarts saga ids and command ids, which application stand-ins may key by
+- **Description**: `SagaFixture.reset()` (and the annotation path's reset before every test method) starts saga ids at
+  `saga-1` and command ids again, so an application stand-in that keys its records by a `CommandId` (an idempotency
+  key) or a saga id sees the same key again in the next test of a shared context, and may treat a new charge as a
+  duplicate. The application's doubles are not reset (G-020-02). The Spring example's context test therefore runs its
+  scenarios without a reset between them.
+- **Origin**: `specs/020-spring-context-tests` implementation (T024), 2026-11-30.
+- **Status**: accepted (documented in the guide; revisit with an id offset per reset if adopters ask); roadmap 021's
+  key-derived ids remove it for keyed sends.
+
+### G-020-10: An `Outbox` bean that is also the `EventDispatcher` loses its dispatcher type in the starter
+- **Description**: the starter's `ApplicationEventsConfiguration` post-processes every `Outbox` bean into an
+  `ApplicationEventPublishingOutbox`. A single bean that implements both `EventDispatcher` and `Outbox` (as the
+  fixture's loop-back does) therefore stops being an `EventDispatcher`, and the runtime assembly fails with "No Saga
+  Forge transport was assembled". Hand-assembled transports must register the two roles as separate beans. Found while
+  wiring the production-comparison context in `TestModeMisconfigurationTest`.
+- **Origin**: `specs/020-spring-context-tests` implementation (T034), 2026-11-30.
+- **Status**: open, roadmap 022 (narrow the post-processor to keep the other interfaces, or name the two-bean rule at
+  startup).
+
+### G-020-11: Test-mode ordering and example repository notes (implementation decisions)
+- **Description**: (1) `SagaForgeTestAutoConfiguration` runs before Boot's `TransactionAutoConfiguration`, whose
+  `@EnableTransactionManagement` is conditional on a `TransactionManager` bean; ordered after it, `@Transactional` was
+  inactive in a context with only the in-memory manager. (2) With Spring Data JDBC and keyvalue on the class path,
+  strict repository mode leaves a `@Table` entity to JDBC, so the Spring example declares its map repository through
+  `KeyValueRepositoryFactoryBean` (research R13 named `@EnableMapRepositories`), with a template that turns a keyvalue
+  insert into an update, since keyvalue leaves `@Version` null. (3) The jMolecules example's repository is plain JDBC,
+  so its context test replaces it with an in-memory subclass under the same bean name; the subclass carries no
+  `@AggregateLoader`/`@AggregateSaver`, or the scanner sees two loaders. (4) Test configuration in a component-scanned
+  package is passed as a source, never annotated `@Configuration`.
+- **Origin**: `specs/020-spring-context-tests` implementation, 2026-11-30.
+- **Status**: decided (recorded).
+
+### G-020-12: `SagaFixture.instance(...)` fails on an ambiguous lookup
+- **Description**: the lookup returned the "most recent" match, which the frozen test clock tied on `createdAt`, so it
+  could return the older instance. It now fails with `SagaExpectationError` naming every match when more than one
+  instance of the type is associated with the value (FR-018), in standalone and attached mode; callers use
+  `operations().findByAssociation(...)` to see them all. Behaviour change for fixture tests that relied on the old pick.
+- **Origin**: `specs/020-spring-context-tests` implementation (T033), 2026-11-30.
+- **Status**: closed (fixed; noted in `saga-forge-test/README.md`).

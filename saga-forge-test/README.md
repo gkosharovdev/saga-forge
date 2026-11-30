@@ -220,6 +220,20 @@ SagaFixture.of(ShippingSaga.class)
 Other sagas and hosts are created with their no-argument constructor. `saga-forge-example-spring`'s
 `OrderSagaFixtureTest` tests the Spring application's saga this way.
 
+## Invoking code, resetting, and embedding the infrastructure
+
+- `whenInvoking(() -> ...)` runs any code (a service call that sends a command or publishes an event, say) and returns
+  a `Then` over what it caused, as `when(event)` does for one event.
+- `reset()` clears all state, sets the clock back to its start and restarts the ids at `saga-1`, so one fixture can
+  serve several tests.
+- `instance(type, associationValue)` fails with `SagaExpectationError` when several instances of that type are
+  associated with the value; `operations().findByAssociation(...)` lists them all.
+- `InMemorySagaInfrastructure` hands the fixture's in-memory storage, context store, loop-back dispatcher and outbox,
+  and clock to an integration that assembles its own runtime: `customize(SagaRuntime.Builder)` plugs them in, and
+  `fixture(startedRuntime)` gives a `SagaFixture` attached to that runtime. `saga-forge-spring-boot-test` builds its
+  Spring test mode this way. An attached fixture has no `aggregate(...)` or `givenAggregates(...)`, since the host
+  holds the aggregates.
+
 ## `SagaContext` values
 
 A value durable storage cannot persist fails the test at the step that wrote it, before any database is involved.

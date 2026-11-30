@@ -377,6 +377,19 @@ SagaRuntime sagaRuntime(StorageProvider storage, SagaContextStore contexts, Tran
 }
 ```
 
+**Adjusting the assembled runtime.** A `SagaRuntimeCustomizer` bean changes the builder after the starter's own
+settings and before the runtime is built; several apply in `@Order` order, so a later one wins:
+
+```java
+@Bean
+SagaRuntimeCustomizer orderIds() {
+    return builder -> builder.sagaIds(() -> "order-saga-" + UUID.randomUUID());
+}
+```
+
+A customizer that throws fails startup. The Spring context test mode (`saga-forge-spring-boot-test`) uses one to set
+its clock-driven retries, ids and command recording.
+
 **Aggregates without Spring Data.** A client loader and saver win over a repository for their aggregate type:
 
 ```java

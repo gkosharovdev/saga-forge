@@ -7,34 +7,40 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Sees every command handling of the fixture's runtime (research §2): applies the failure rules,
- * records the command, and runs its handler only if the test registered it (FR-011, FR-012). A
- * record joins the handling transaction: it is kept among the committed commands only if that
- * transaction commits (research §3).
+ * Sees every command handling of the runtime (research §2): applies the failure rules, records the
+ * command, and runs its handler only if the test registered it (FR-011, FR-012). A record joins the
+ * handling transaction: the committed commands are a {@link Participant}, so a rollback drops the
+ * records its transaction added (research §3).
+ *
+ * <p>With {@code handleAll}, as in a Spring context test, every command with a handler runs and no
+ * failure rule applies.
  */
-final class FixtureCommandInterceptor implements CommandInterceptor {
+final class FixtureCommandInterceptor implements CommandInterceptor, Participant {
 
-  private final FixtureTransactions transactions;
   private final List<CommandFailureRule> rules;
   private final Set<Class<?>> handledTypes;
-  private final List<RecordedCommand> attempts = new ArrayList<>();
-  private final List<RecordedCommand> committed = new ArrayList<>();
-  private boolean deliveringOutbox;
+  private final boolean handleAll;
+  private final ThreadLocal<Boolean> deliveringOutbox = ThreadLocal.withInitial(() -> false);
+  private List<RecordedCommand> attempts = new ArrayList<>();
+  private List<RecordedCommand> committed = new ArrayList<>();
 
+  /**
+   * @param rules the failure rules, first match wins
+   * @param handledTypes the command types whose handlers run
+   * @param handleAll whether every command with a handler runs, whatever {@code handledTypes}
+   */
   FixtureCommandInterceptor(
-      FixtureTransactions transactions,
-      List<CommandFailureRule> rules,
-      Set<Class<?>> handledTypes) {
-    this.transactions = transactions;
+      List<CommandFailureRule> rules, Set<Class<?>> handledTypes, boolean handleAll) {
     this.rules = List.copyOf(rules);
     this.handledTypes = Set.copyOf(handledTypes);
+    this.handleAll = handleAll;
   }
 
   @Override
   public void intercept(CommandInvocation invocation) {
     Object command = invocation.command();
     RecordedCommand.Delivery delivery =
-        deliveringOutbox
+        deliveringOutbox.get()
             ? RecordedCommand.Delivery.OUTBOX
             : RecordedCommand.Delivery.IN_UNIT_OF_WORK;
     int attempt =
@@ -51,7 +57,8 @@ final class FixtureCommandInterceptor implements CommandInterceptor {
         throw rule.fail();
       }
     }
-    boolean handle = invocation.hasHandler() && handledTypes.contains(command.getClass());
+    boolean handle =
+        invocation.hasHandler() && (handleAll || handledTypes.contains(command.getClass()));
     record(
         new RecordedCommand(
             command, invocation.commandId(), delivery, attempt, handle, invocation.metadata()));
@@ -60,9 +67,9 @@ final class FixtureCommandInterceptor implements CommandInterceptor {
     }
   }
 
-  /** Marks the handlings that follow as deliveries of outbox commands. */
-  synchronized void deliveringOutbox(boolean delivering) {
-    this.deliveringOutbox = delivering;
+  /** Marks the handlings that follow on this thread as deliveries of outbox commands. */
+  void deliveringOutbox(boolean delivering) {
+    deliveringOutbox.set(delivering);
   }
 
   synchronized List<RecordedCommand> attemptsSnapshot() {
@@ -73,15 +80,25 @@ final class FixtureCommandInterceptor implements CommandInterceptor {
     return List.copyOf(committed);
   }
 
-  private synchronized void record(RecordedCommand command) {
-    attempts.add(command);
-    transactions
-        .active()
-        .ifPresentOrElse(
-            transaction -> transaction.onCommit(() -> commit(command)), () -> commit(command));
+  /** Forgets every record. */
+  synchronized void clear() {
+    attempts = new ArrayList<>();
+    committed = new ArrayList<>();
   }
 
-  private synchronized void commit(RecordedCommand command) {
+  @Override
+  public synchronized Object snapshot() {
+    return List.copyOf(committed);
+  }
+
+  @Override
+  @SuppressWarnings("unchecked")
+  public synchronized void restore(Object snapshot) {
+    committed = new ArrayList<>((List<RecordedCommand>) snapshot);
+  }
+
+  private synchronized void record(RecordedCommand command) {
+    attempts.add(command);
     committed.add(command);
   }
 }

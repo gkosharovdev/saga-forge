@@ -1,7 +1,8 @@
 # Saga Forge Roadmap: next features
 
-**Date**: 2026-11-19, updated 2026-11-24 after 011, 2026-11-26 after 015 | **Input**: booking-service feedback on 0.1.0
-(`booking-service/specs/060-saga-forge-migration/saga-forge-feedback.md`) | **Register**: gap IDs refer to
+**Date**: 2026-11-19, updated 2026-11-24 after 011, 2026-11-26 after 015, 2026-11-27 after the 0.5.0 assessment | **Input**: booking-service feedback on 0.1.0
+(`booking-service/specs/060-saga-forge-migration/saga-forge-feedback.md`) and its 0.5.0 assessment
+(`saga-forge-0.5.0-assessment.md`, SF-14 to SF-18) | **Register**: gap IDs refer to
 `.specify/memory/memory.md`
 
 This file turns adopter feedback into feature briefs that `/speckit-specify` can start from. Each brief is written in
@@ -33,11 +34,19 @@ The feedback's numbers (SF-n, W-n) are kept so the adopter can trace them.
 | SF-6 multi-instance | **Accept (b) first, P1** | Active/standby relay with a lease, shown in health. | Partitioned leasing (true scale-out) left to the Kafka transport, or a later spec. |
 | SF-7 versioned migrations | **Accept, P2** | Flyway-compatible resources in their own location, a startup `validate` mode. | Liquibase only if someone asks: one tool first. |
 | SF-8 failure-text redaction | **Deferred** (user, 2026-11-20; G-ADOPT-03) | `FailureMessageRedactor` SPI, a length cap, a switch to store the cause type only. | No provider-specific default patterns (no "Stripe keys"). The default is a length cap plus a few generic credential shapes. |
-| SF-9 deterministic `CommandId` | **Accept, P3** | Derived ids while handling a delivered message; `CommandId.derived(...)`. | None. |
+| SF-9 deterministic `CommandId` | **Accept, raised to P1** (2026-11-27, with SF-15) | A sender-supplied idempotency key: `CommandId.derived(...)` and `send`/`schedule` overloads that take it. | Deriving the id from the delivered message is dropped: a Spring Modulith listener's publication id never reaches Saga Forge, so the sender must supply the key. |
 | SF-10 metadata and MDC | **Accept, generalised, P2** | A metadata map captured at start, stored, carried on messages and restored around handlers. | No `initiator`/`InitiatorType` field: that is one application's key in the map. MDC restore lives in the starter (core uses `System.Logger`, G-010-04). |
 | SF-11 deadlines and scheduled commands | **Accept, P2 (large)** | Durable due-at messages in the message store, deadlines on saga steps, cancelled when the saga ends. Also closes durable retry backoff. | None. Deadline syntax must be annotation-driven. |
 | SF-12 Spring tests without Postgres | **Accept, needs a scope decision, P2** | Run the real engine in a Spring context over in-memory plug-ins. | In-memory *storage* is a new storage kind (Principle IV): it must stay test-scope, shipped from `saga-forge-test`, never a production option. Needs the user's yes. |
 | SF-13 extra associations | **Accept, P3** | Add an association from a step. | It goes on `SagaLifecycle` (process state), not `SagaContext` (business values). |
+| SF-14 classify failures by exception type | **Accept, P1** (022) | A `FailureClassifier` SPI consulted before the marker walk, configurable without touching domain types; a starter adapter for Resilience4j's exceptions. | `@CommandHandler(finalOn = ...)` attributes cut: jMolecules' `@CommandHandler` is not Saga Forge's, and one classifier is one place to look. |
+| SF-15 keyed scheduled commands | **Accept, P1** (021, with SF-9) | `schedule(command, at, key)` with schedule-if-absent, `reschedule` and `cancel` by key. | None. Same root cause as SF-9, one feature. |
+| SF-16 per-command retry budget | **Accept, P1** (022) | A retry budget per outbox command type, reusing `@RetryPolicy` on `@Command(delivery = OUTBOX)` or a per-type property. | None. |
+| SF-17 inbound route inside a unit of work | **Accept, doc** (G-DOC-05) | State in the guide what the inbound route does inside a saga unit of work and inside an outbox command's unit of work. | Confirm the outbox-command case in code first. |
+| SF-18 documentation fixes | **Accept, doc** (G-DOC-05, G-DOC-03) | `SagaStatus` rename note; D2 and D3 as rules; service handlers not harvested. | The version heading is fixed by the release workflow. |
+| Resilience4j interplay (user, 2026-11-27) | **Accept, P1** (022, G-ADOPT-11) | Division of labour documented: Resilience4j for timeouts, breakers and bulkheads around the outside call; Saga Forge for durable retries and the final decision. Starter adapter classifies `CallNotPermittedException`/`BulkheadFullException` transient. | No mapping of `ignoreExceptions` to final; no alias of Resilience4j annotations. |
+| SF-19 the domain exception's type in a command failure | **Accept, P1** (022, G-ADOPT-12) | Record the cause chain's types, or the type that decided the classification, beside `causeType`. | None. Until then, a handler that records a business rejection as a domain event needs no wrapper at all. |
+| SF-20 non-saga outbox command failures reported | **Accept, P1** (022, G-ADOPT-13) | A framework event for a non-saga outbox command that fails for good, delivered like outcome events, carrying 021's sender key. | None. |
 | `FailureCategory` taxonomy (§2) | **Reject** | | Categories such as `BUSINESS_REJECTION` or `AUTHORIZATION` are application semantics. `causeType` plus `FailureClassification` lets the client map them. |
 | D1 to D5 documentation | **Accept now** | Doc fixes, no spec needed (G-DOC-03). | |
 
@@ -74,8 +83,12 @@ building on unfinished work.
 | 017 | Durable scheduling: deadlines and scheduled commands (**done**, `specs/017-saga-deadlines`, taken ahead of 013); durable backoff left to a later spec | SF-11 | G-ENG-25 (G-005-01, G-005-02 still open) | W16 | P2 |
 | 018 | Versioned schema migrations (**done** 2026-11-27, `specs/018-versioned-schema-migrations`) | SF-7 | G-003-25 | — (W11 was attributed to booking-service in error: it never adopted Saga Forge) | P2 |
 | 019 | Process metadata propagation (**done** 2026-11-27, `specs/019-process-metadata`; W15 is a reported need: booking-service never adopted Saga Forge) | SF-10 | new G-ADOPT-05, G-010-04 (partly) | W15 | P2 |
-| 020 | Spring context tests without a database | SF-12 | G-009-01 | W12 | P2 |
-| later | Derived command ids; extra associations | SF-9, SF-13 | new G-ADOPT-06, G-ADOPT-07 | W14 | P3 |
+| 020 | Spring context tests without a database (**done** 2026-11-30, `specs/020-spring-context-tests`) | SF-12 | G-009-01 | W12 | P2 |
+| 021 | Sender-supplied command identity: idempotency keys for `send`, keyed `schedule` | SF-9, SF-15 | G-ADOPT-06, G-ADOPT-09 | W14, the stale-safe `dueAt` convention of W16 | P1 |
+| 022 | Failure policy for outbox commands: classification by type, per-command retry budget, failure reports, Resilience4j | SF-14, SF-16, SF-19, SF-20 | G-ADOPT-08, G-ADOPT-10, G-ADOPT-11, G-ADOPT-12, G-ADOPT-13, G-020-10 | the rejection-translating handlers, the Stripe-sized global budget | P1 |
+| 015b | Retry a failed saga from its failed step (moved after 022, 2026-11-27) | SF-5 | G-015-01 | — (booking-service does not need it) | P2 |
+| later | Extra associations | SF-13 | G-ADOPT-07 | — | P3 |
+| later | Testing follow-ups from 020: outbox decorator hook in test mode, `@SpringBootTest` run in the repository, Modulith `Scenario`, one shared in-memory testkit | — | G-020-04, G-020-06 (with G-008-04), G-020-08 (with G-008-01), G-020-03 (with G-009-02) | — | P3 |
 
 Dependencies: 012 runs its reaction through 011's one `UnitOfWork` and reuses its compensation-start work. 015's
 operator actions are new works on that unit of work and read the lifecycle history it writes. 017 reuses
@@ -288,7 +301,8 @@ terminal status. Principle III: transitions allowed for operator actions.
 ### 015b: Retry a failed saga from its failed step
 
 **Split from 015** (user decision, 2026-11-26): 015 ships query, repair (resume compensation, compensate, mark
-resolved) and recovery without retry. Take this item right after 015.
+resolved) and recovery without retry. Moved after 021 and 022 (user, 2026-11-27): booking-service does not need it,
+since its failed requests are terminal and operators compensate.
 
 **Problem.** A `FAILED` instance (an `UNCLASSIFIED` failure, effects kept in place) whose cause an operator fixed
 cannot be re-run: the failed step needs the event that triggered it, and the runtime does not keep it. The only
@@ -425,6 +439,9 @@ The acceptance is `saga-forge-example-spring`'s `MetadataContainerTest`; its exa
 
 ### 020: Spring context tests without a database
 
+**Done 2026-11-30** (`specs/020-spring-context-tests`): `saga-forge-spring-boot-test`, test scope only (DEC-020-01);
+G-009-01 closed; gaps G-020-01 to G-020-12.
+
 **Problem.** Postgres is the only storage, so a Spring context test without Testcontainers must switch Saga Forge off,
 and wiring mistakes show only in container suites. `SagaFixture` tests sagas, not wiring.
 
@@ -435,19 +452,120 @@ and wiring mistakes show only in container suites. `SagaFixture` tests sagas, no
 
 **Out of scope.** Any in-memory storage usable in production.
 
+**Amended 2026-11-30** (from booking-service's 0.5.0 assessment, SF-19/SF-20): the test mode reproduces rollback-only
+after a failing joined unit of work and verifies it under Postgres (G-ADOPT-13), takes outbox command attempts from
+`saga-forge.transport.max-attempts`, shows set-aside commands sent outside a saga to the test, documents and tests
+asynchronous listeners (G-020-08), and proves advice on proxied handler beans runs (G-ADOPT-11). See
+`specs/020-spring-context-tests/spec.md` "Amendments 2026-11-30".
+
 **Decision needed.** In-memory storage is a storage kind outside Principle IV's list. It is acceptable only as
 test-scope code in `saga-forge-test`. This needs the user's explicit yes before specifying.
 
 **Acceptance.** A Spring context test for the Spring example, with no database, sends a request and sees the saga
 complete.
 
+### 021: Sender-supplied command identity
+
+**Problem.** Inside a saga, command identity is solid: a step's command gets a deterministic `CommandId`, and a relayed
+outbox command is marked consumed inside its handler's transaction. Outside a saga it is not: `send` takes a random
+`CommandId.unscoped`, and `schedule` a message id built from the random unit-of-work id. Code that sends from an
+at-least-once listener (a policy) appends a second message on every redelivery, and the store cannot tell. Saga Forge
+never sees a Spring Modulith listener's publication id, so the identity has to come from the sender. Today adopters
+carry a business key in every command, keep two idempotency paths in handlers, and make every scheduled command carry
+its due time so a stale one is ignored, which still lets two commands for the same due time both run (G-ADOPT-06,
+G-ADOPT-09).
+
+**Scope.**
+- `CommandId.derived(commandType, key...)`: a name-based identity from the sender's idempotency key.
+- `CommandGateway.send(command, key)` and `schedule(command, at, key)`: the stored message's id and the handler's
+  `CommandId` come from the key, so a handler has one idempotency path whoever sent the command.
+- Schedule-if-absent: scheduling a key whose message is still pending changes nothing and returns the existing
+  `ScheduledCommandId`. `reschedule(key, at)` moves the due time; `cancel(key)`.
+- `MessageStore` and Postgres: unique message ids on append, a lookup by key; the in-memory store and the fixture
+  follow.
+- Inside a saga step, the saga-scoped identity stays the default.
+
+**Out of scope.** Deduplicating events. Business deduplication of user intent (kept out of Saga Forge).
+
+**Constitution.** Principle III: a new property "a command sent or scheduled twice with the same key is stored and
+handled at most once while its message is retained". Principle II: the key is a call argument, not an annotation, because
+the same command type can be sent by several senders with different keys.
+
+**Spec questions.** How long a consumed key is refused (the retention window is the likely answer). Whether `send` with
+a key of an already consumed message is silently dropped or reported. Whether the key is scoped by command type.
+Whether `reschedule` of an already delivered message is an error or a no-op.
+
+**Acceptance.** A policy redelivered three times sends one command and schedules one; a rescheduled deadline command
+runs once, at its new time; a handler sees the same `CommandId` on each redelivery. The same holds in a Spring context
+test (020's test mode takes its store from the fixture, so it follows): a redelivered listener sends one command. A
+key-derived `CommandId` also survives `SagaFixture.reset()` unchanged, which removes G-020-09 for keyed sends (saga-scoped
+ids still restart).
+
+### 022: Failure policy for outbox commands
+
+**Problem.** Classification works only through the marker interfaces `TransientFailure`/`FinalFailure`, which a
+jMolecules-only domain cannot implement, so an unmarked business rejection in an outbox handler is retried for minutes
+before the sender compensates; adopters wrap every domain rejection in an application exception (G-ADOPT-08). The relay's
+retry budget is global, sized either for a remote provider or for local commands (G-ADOPT-10). Applications that use
+Resilience4j meet multiplied retries, two places deciding retryability and an untested question of whether its advice
+even runs on a handler (G-ADOPT-11). A failure report names only the outermost exception's type, so a wrapper hides the
+domain type (G-ADOPT-12). A non-saga outbox command that fails for good is set aside and reported to no one
+(G-ADOPT-13).
+
+**Scope.**
+- Core SPI `FailureClassifier`, consulted before the marker walk, composed like `DomainTypes`; the starter exposes a
+  property listing exception types as final or transient and collects `FailureClassifier` beans.
+- A per-command retry budget for outbox commands: `@RetryPolicy` on `@Command(delivery = OUTBOX)` (framework-owned,
+  never an alias of a third-party annotation) or a per-type property; the global settings stay the default.
+- Starter adapter, when Resilience4j is on the class path: `CallNotPermittedException` and `BulkheadFullException`
+  are transient. `ignoreExceptions` is not mapped to final.
+- Guide recipe "Resilience4j inside a command handler": timeouts, breakers and bulkheads around the outside call, no
+  long Resilience4j retries in handlers, total calls = Resilience4j attempts times relay attempts. State what step
+  `@RetryPolicy` does that Resilience4j cannot: roll back and re-run the whole unit of work.
+- A test that Resilience4j advice runs on a `@CommandHandler` bean invoked by the runtime.
+- `CommandFailure`, `CompensationTrigger` and `OutcomeTrigger` gain the cause chain's types (outermost first) or the
+  classifying type, beside `causeType` (G-ADOPT-12).
+- A non-saga outbox command that fails for good is reported to the application as a framework event (for example
+  `CommandFailed`), delivered through the outbox like 011's outcome events, routed to no saga, carrying the command
+  type, classification, cause types and 021's sender key (G-ADOPT-13). Depends on 021 for the key. The fixture and
+  the Spring test mode gain an expectation for that event, beside 020's `expectCommandSetAside`.
+- The Resilience4j advice test covers the proxy kinds 020 found (G-ADOPT-11): CGLIB proxies run their advice, while a
+  JDK interface proxy of a handler bean is accepted at startup and fails at the first handling with
+  `BeanNotOfRequiredTypeException`. Either the runtime resolves handler beans so that a JDK proxy works, or startup
+  rejects it with a clear message.
+- The starter's outbox post-processor keeps a bean's other roles: an `Outbox` that is also the `EventDispatcher` stays
+  the dispatcher after `ApplicationEventPublishingOutbox` wraps it, or startup names the two-bean rule (G-020-10).
+
+**Out of scope.** Failure categories with business meaning (rejected in the first verdict table). Durable step retry
+backoff (G-005-01, G-005-02), which may reuse 021's keyed scheduling later.
+
+**Constitution.** Principle I: Resilience4j only in the starter. Principle III: R19/Property 29 revised for a
+classifier and for retry on commands.
+
+**Spec questions.** Order between classifier, markers and `@RetryPolicy.retryOn` when they disagree. Whether a step's
+`@RetryPolicy` also consults the classifier (it should: one classification). Whether the per-command budget can be
+overridden by property.
+
+**Acceptance.** A domain exception named final by configuration compensates the sender on the first failure, with no
+Saga Forge type in the domain; a remote command retries for minutes while a local one gives up at once; an open
+Resilience4j breaker leads to the relay's backoff, not to compensation; a compensation can tell a wrapped domain
+rejection by the domain type; a policy's rejected outbox command produces one failure event the policy's module can
+listen for.
+
 ### Later (P3)
 
-- **Derived command ids (SF-9).** While handling a delivered message outside a saga, derive `CommandId` from (message
-  id, command type, ordinal). `CommandId.derived(String...)` for callers holding their own idempotency key.
 - **Extra associations (SF-13).** `SagaLifecycle.associateWith(property, value)` from a step, stored in
   `saga_association` (the schema already allows several rows). Routing and the duplicate-start check must consider
   every association.
+- **Testing follow-ups from 020.** Each waits for an adopter to ask:
+  - An outbox decorator hook in test mode, so an application can wrap the outbox without defining its own `Outbox`
+    bean, which test mode refuses (G-020-04).
+  - Running the `@SpringBootTest` path in this repository with `SpringExtension`, instead of the hand-driven
+    `TestContextManager` (G-020-06, with G-008-04).
+  - Spring Modulith `Scenario` support for awaiting asynchronous listeners, beside the `SyncTaskExecutor` recipe
+    (G-020-08, with G-008-01).
+  - One shared in-memory testkit module for the fixture's plug-ins and the runtime's test-jar doubles, once a second
+    host (Quarkus, G-007-01) needs them (G-020-03, G-009-02).
 
 ---
 

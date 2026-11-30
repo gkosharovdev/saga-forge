@@ -6,6 +6,7 @@ import io.github.gkosharovdev.sagaforge.core.operations.SagaOperations;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.AggregateEventSource;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDelivery;
+import io.github.gkosharovdev.sagaforge.core.spi.EventReceiver;
 import io.github.gkosharovdev.sagaforge.core.spi.HandlingReport;
 import io.github.gkosharovdev.sagaforge.core.spi.MetadataAccessor;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaHandlingResult;
@@ -19,14 +20,13 @@ import io.opentelemetry.api.OpenTelemetry;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -67,46 +67,52 @@ import java.util.function.Supplier;
  */
 public final class SagaFixture {
 
+  private static final String NOT_IN_CONTEXT = "not available in a Spring context test: ";
+
+  private final InMemorySagaInfrastructure infrastructure;
   private final SagaRuntime runtime;
+  private final EventReceiver events;
   private final FixtureClock clock;
   private final FixtureStorage storage;
   private final FixtureContextStore contexts;
-  private final AggregateStore aggregates;
   private final FixtureCommandInterceptor interceptor;
   private final LoopBackTransport transport;
   private final FixtureLogger logger;
+  private final boolean attached;
   private final boolean handlerMode;
   private final Set<Class<?>> aggregateTypes;
-  private final Map<String, Map<String, String>> compensations;
+  private final Map<String, Map<String, String>> compensations = new ConcurrentHashMap<>();
   private final boolean recoverOnTime;
   private final SagaOperations operations;
 
   private SagaFixture(
+      InMemorySagaInfrastructure infrastructure,
       SagaRuntime runtime,
-      FixtureClock clock,
-      FixtureStorage storage,
-      FixtureContextStore contexts,
-      AggregateStore aggregates,
-      FixtureCommandInterceptor interceptor,
-      LoopBackTransport transport,
-      FixtureLogger logger,
+      EventReceiver events,
+      boolean attached,
       boolean handlerMode,
       Set<Class<?>> aggregateTypes,
-      Map<String, Map<String, String>> compensations,
       boolean recoverOnTime) {
-    this.recoverOnTime = recoverOnTime;
-    this.operations = new FixtureOperations(runtime::operations, this::drain);
+    this.infrastructure = infrastructure;
     this.runtime = runtime;
-    this.clock = clock;
-    this.storage = storage;
-    this.contexts = contexts;
-    this.aggregates = aggregates;
-    this.interceptor = interceptor;
-    this.transport = transport;
-    this.logger = logger;
+    this.events = events;
+    this.clock = infrastructure.clock();
+    this.storage = infrastructure.fixtureStorage();
+    this.contexts = infrastructure.fixtureContexts();
+    this.interceptor = infrastructure.interceptor();
+    this.transport = infrastructure.transport();
+    this.logger = infrastructure.logger();
+    this.attached = attached;
     this.handlerMode = handlerMode;
     this.aggregateTypes = aggregateTypes;
-    this.compensations = compensations;
+    this.recoverOnTime = recoverOnTime;
+    this.operations = new FixtureOperations(runtime::operations, this::drain);
+  }
+
+  /** The fixture over a runtime an integration assembled from {@code infrastructure}. */
+  static SagaFixture attached(
+      InMemorySagaInfrastructure infrastructure, SagaRuntime runtime, EventReceiver events) {
+    return new SagaFixture(infrastructure, runtime, events, true, true, Set.of(), false);
   }
 
   /**
@@ -202,10 +208,10 @@ public final class SagaFixture {
   }
 
   /**
-   * The most recently created instance of {@code sagaType} with {@code associationValue} as one of
-   * its association values.
+   * The instance of {@code sagaType} with {@code associationValue} as one of its association
+   * values.
    *
-   * @throws SagaExpectationError if there is none
+   * @throws SagaExpectationError if there is none, or more than one
    */
   public InstanceView instance(Class<?> sagaType, String associationValue) {
     return findInstance(sagaType, associationValue)
@@ -226,7 +232,15 @@ public final class SagaFixture {
    * The aggregate of {@code type} with identifier {@code id} in the fixture's store, as last saved.
    */
   public <T> Optional<T> aggregate(Class<T> type, Object id) {
-    return aggregates.find(type, id);
+    return infrastructure
+        .aggregateStore()
+        .orElseThrow(
+            () ->
+                new IllegalStateException(
+                    NOT_IN_CONTEXT
+                        + "aggregate(...); read the aggregate through the application's"
+                        + " repository"))
+        .find(type, id);
   }
 
   /** The time the runtime observes; a test may {@linkplain FixtureClock#set set} or advance it. */
@@ -261,6 +275,31 @@ public final class SagaFixture {
     return interceptor.committedSnapshot();
   }
 
+  /**
+   * Runs {@code action}, application code that publishes events or sends commands, and collects
+   * what the deliveries it caused did, on any thread that delivers while it runs, as {@link #when}
+   * does; choose the instance with {@link Then#instance}. Deliveries that commit callbacks trigger
+   * on the calling thread count too.
+   *
+   * @throws IllegalArgumentException if {@code action} is {@code null}
+   * @throws RuntimeException whatever {@code action} throws, unchanged; nothing is recorded then
+   */
+  public Then whenInvoking(Runnable action) {
+    if (action == null) {
+      throw new IllegalArgumentException("action must not be null");
+    }
+    return new Then(this, invoke(action), null);
+  }
+
+  /**
+   * Clears every instance, context value, scheduled message, recorded command and outcome event,
+   * restarts the ids at {@code saga-1} and sets the clock back to its start, so the next scenario
+   * starts empty.
+   */
+  public synchronized void reset() {
+    infrastructure.reset();
+  }
+
   // --- package-private: used by Given and Then
   // -------------------------------------------------------------------
 
@@ -268,12 +307,7 @@ public final class SagaFixture {
     if (event == null) {
       throw new IllegalArgumentException("event must not be null");
     }
-    return record(
-        event,
-        (reports, outboxFailures) -> {
-          reports.add(runtime.receive(event));
-          transport.drain(runtime, interceptor, reports::add, outboxFailures::add);
-        });
+    return record(event, () -> deliver(event));
   }
 
   synchronized EventResult publish(Object event, SagaMetadata metadata) {
@@ -283,25 +317,39 @@ public final class SagaFixture {
     if (metadata == null) {
       throw new IllegalArgumentException("metadata must not be null");
     }
-    return record(
-        event,
-        (reports, outboxFailures) -> {
-          reports.add(runtime.receive(new EventDelivery(event, null, metadata)));
-          transport.drain(runtime, interceptor, reports::add, outboxFailures::add);
-        });
+    return record(event, () -> deliver(new EventDelivery(event, null, metadata)));
+  }
+
+  /** Delivers {@code event}, then what it caused; returns the event's own report. */
+  private HandlingReport deliver(Object event) {
+    HandlingReport report =
+        event instanceof EventDelivery delivery ? events.receive(delivery) : events.receive(event);
+    drain();
+    return report;
   }
 
   synchronized EventResult operate(java.util.function.Consumer<SagaOperations> repair) {
     return record(
         "an operator action",
-        (reports, outboxFailures) -> {
+        () -> {
           repair.accept(runtime.operations());
-          transport.drain(runtime, interceptor, reports::add, outboxFailures::add);
+          drain();
+          return null;
         });
   }
 
-  private synchronized void drain() {
-    transport.drain(runtime, interceptor, report -> {}, failure -> {});
+  synchronized EventResult invoke(Runnable action) {
+    return record(
+        "an invoked action",
+        () -> {
+          action.run();
+          drain();
+          return null;
+        });
+  }
+
+  private void drain() {
+    transport.drain(events, runtime.commandReceiver());
   }
 
   synchronized EventResult elapse(Duration duration) {
@@ -319,20 +367,21 @@ public final class SagaFixture {
     clock.set(instant);
     return record(
         "time reaches " + instant,
-        (reports, outboxFailures) -> {
-          transport.deliverDue(
-              runtime, interceptor, clock::instant, reports::add, outboxFailures::add);
+        () -> {
+          transport.deliverDue(events, runtime.commandReceiver(), clock::instant);
           if (recoverOnTime) {
             runtime.operations().recover();
-            transport.drain(runtime, interceptor, reports::add, outboxFailures::add);
+            drain();
           }
+          return null;
         });
   }
 
-  /** Runs {@code work} and collects what it caused, labelled {@code cause} in messages. */
-  private EventResult record(
-      Object cause,
-      java.util.function.BiConsumer<List<HandlingReport>, List<RuntimeException>> work) {
+  /**
+   * Runs {@code work} with a recording open and collects what it caused, labelled {@code cause} in
+   * messages; the report {@code work} returns, if any, comes first.
+   */
+  private EventResult record(Object cause, Supplier<HandlingReport> work) {
     Map<String, InstanceView> before = new LinkedHashMap<>();
     storage.all().forEach(instance -> before.put(instance.sagaId(), view(instance)));
     int committedMark = interceptor.committedSnapshot().size();
@@ -341,10 +390,20 @@ public final class SagaFixture {
     contexts.takeRejections();
     transport.takeOutcomes();
 
-    List<HandlingReport> reports = new ArrayList<>();
-    List<RuntimeException> outboxFailures = new ArrayList<>();
-    work.accept(reports, outboxFailures);
+    Recording recording = new Recording();
+    transport.record(recording);
+    HandlingReport own;
+    try {
+      own = work.get();
+    } finally {
+      transport.record(null);
+    }
     List<SagaOutcome> outcomeEvents = transport.takeOutcomes();
+    List<HandlingReport> reports = new ArrayList<>();
+    if (own != null) {
+      reports.add(own);
+    }
+    reports.addAll(recording.reports());
 
     Set<String> touchedIds = new LinkedHashSet<>();
     for (HandlingReport report : reports) {
@@ -367,13 +426,14 @@ public final class SagaFixture {
         new EventResult(
             cause,
             reports,
-            committed.subList(committedMark, committed.size()),
-            attempts.subList(attemptsMark, attempts.size()),
+            committed.subList(Math.min(committedMark, committed.size()), committed.size()),
+            attempts.subList(Math.min(attemptsMark, attempts.size()), attempts.size()),
             before,
             touched,
-            outboxFailures,
-            logged.subList(loggedMark, logged.size()),
-            outcomeEvents);
+            recording.commandFailures(),
+            logged.subList(Math.min(loggedMark, logged.size()), logged.size()),
+            outcomeEvents,
+            recording.setAside());
     List<UnsupportedContextValueException> rejected = contexts.takeRejections();
     if (!rejected.isEmpty()) {
       throw Messages.unsupportedContextValue(this, result, rejected.get(0));
@@ -382,6 +442,11 @@ public final class SagaFixture {
   }
 
   synchronized void seed(Object... seeded) {
+    if (attached) {
+      throw new IllegalStateException(
+          NOT_IN_CONTEXT
+              + "givenAggregates(...); save the aggregates through the application's repository");
+    }
     if (!handlerMode) {
       throw new IllegalStateException(
           "givenAggregates(...) needs handler mode: build the fixture with"
@@ -396,7 +461,7 @@ public final class SagaFixture {
             (aggregate == null ? "null" : aggregate.getClass().getName())
                 + " is not an @Aggregate registered with the fixture; register its class");
       }
-      aggregates.seed(aggregate);
+      infrastructure.aggregateStore().orElseThrow().seed(aggregate);
     }
   }
 
@@ -404,11 +469,23 @@ public final class SagaFixture {
     if (sagaType == null || associationValue == null) {
       throw new IllegalArgumentException("sagaType and associationValue must not be null");
     }
-    return storage.all().stream()
-        .filter(instance -> instance.sagaType().equals(sagaType.getName()))
-        .filter(instance -> instance.associations().containsValue(associationValue))
-        .max(Comparator.comparing(SagaInstance::createdAt))
-        .map(this::view);
+    List<SagaInstance> matching =
+        storage.all().stream()
+            .filter(instance -> instance.sagaType().equals(sagaType.getName()))
+            .filter(instance -> instance.associations().containsValue(associationValue))
+            .toList();
+    if (matching.size() > 1) {
+      throw new SagaExpectationError(
+          matching.size()
+              + " "
+              + sagaType.getSimpleName()
+              + " instances are associated with '"
+              + associationValue
+              + "', so the lookup is ambiguous: "
+              + matching.stream().map(SagaInstance::sagaId).toList()
+              + "; use operations().findByAssociation(...) to see them all");
+    }
+    return matching.stream().findFirst().map(this::view);
   }
 
   Optional<InstanceView> current(String sagaId) {
@@ -420,7 +497,18 @@ public final class SagaFixture {
    * declared.
    */
   String compensationOf(String sagaType, String step) {
-    return compensations.getOrDefault(sagaType, Map.of()).getOrDefault(step, step);
+    return compensations
+        .computeIfAbsent(sagaType, SagaFixture::compensationsOf)
+        .getOrDefault(step, step);
+  }
+
+  private static Map<String, String> compensationsOf(String sagaType) {
+    try {
+      ClassLoader loader = Thread.currentThread().getContextClassLoader();
+      return Model.compensations(Class.forName(sagaType, false, loader));
+    } catch (ClassNotFoundException | LinkageError unknown) {
+      return Map.of();
+    }
   }
 
   private InstanceView view(SagaInstance instance) {
@@ -701,15 +789,8 @@ public final class SagaFixture {
         throw new IllegalStateException(
             "No class was registered; use SagaFixture.of(YourSaga.class)");
       }
-      FixtureClock clock = new FixtureClock(start);
-      FixtureTransactions transactions = new FixtureTransactions();
-      FixtureStorage storage = new FixtureStorage();
-      transactions.participant(storage);
       Set<Class<?>> aggregateTypes = new LinkedHashSet<>();
       model.stream().filter(domainTypes::isAggregate).forEach(aggregateTypes::add);
-      AggregateStore aggregates = new AggregateStore(aggregateTypes, domainTypes);
-      transactions.participant(aggregates);
-
       boolean handlerMode = !hosts.isEmpty() || handleAggregates;
       Set<Class<?>> handledTypes = new LinkedHashSet<>();
       hosts
@@ -719,49 +800,40 @@ public final class SagaFixture {
         aggregateTypes.forEach(
             aggregate -> handledTypes.addAll(Model.handledCommandTypes(aggregate, domainTypes)));
       }
-      FixtureContextStore contexts =
-          new FixtureContextStore(
-              checkContextValues,
-              sagaId -> storage.findById(sagaId).map(SagaInstance::sagaType).orElse("unknown"));
-      FixtureCommandInterceptor interceptor =
-          new FixtureCommandInterceptor(transactions, rules, handledTypes);
-      ScheduledMessages scheduled = new ScheduledMessages();
-      transactions.participant(scheduled);
-      LoopBackTransport transport =
-          new LoopBackTransport(outboxCommandAttempts, scheduled, metadataAccessor);
-      FixtureLogger logger = new FixtureLogger(System.getLogger(SagaRuntime.DEFAULT_LOGGER_NAME));
+      InMemorySagaInfrastructure infrastructure =
+          InMemorySagaInfrastructure.builder()
+              .startingAt(start)
+              .checkContextValues(checkContextValues)
+              .outboxCommandAttempts(outboxCommandAttempts)
+              .metadataAccessor(metadataAccessor)
+              .aggregates(aggregateTypes, domainTypes)
+              .commandHandling(rules, handledTypes)
+              .build();
+      FixtureTransactions transactions =
+          new FixtureTransactions(infrastructure::unitOfWorkSnapshot);
       FixtureObjects objects = new FixtureObjects(sagaFactories, hosts);
-      Map<String, Map<String, String>> compensations = new LinkedHashMap<>();
-      model.stream()
-          .filter(type -> type.isAnnotationPresent(Saga.class))
-          .forEach(saga -> compensations.put(saga.getName(), Model.compensations(saga)));
 
-      AtomicInteger sagaIds = new AtomicInteger();
-      AtomicInteger unitOfWorkIds = new AtomicInteger();
       SagaRuntime.Builder runtime =
           SagaRuntime.builder()
               .register(model.toArray(Class<?>[]::new))
               .domainTypes(domainTypes)
-              .storage(storage)
-              .contextStore(contexts)
+              .storage(infrastructure.storage())
+              .contextStore(infrastructure.contextStore())
               .transactions(transactions)
-              .dispatcher(transport)
-              .outbox(transport)
+              .dispatcher(infrastructure.dispatcher())
+              .outbox(infrastructure.outbox())
               .handlerInstances(objects)
               .sagaObjects(objects)
-              .aggregateResolver(aggregates)
-              .clock(clock)
-              .sagaIds(() -> "saga-" + sagaIds.incrementAndGet())
-              .unitOfWorkIds(() -> "uow-" + unitOfWorkIds.incrementAndGet())
-              .retryPause(clock::advance)
-              .commandInterceptor(interceptor)
-              .openTelemetry(openTelemetry)
-              .telemetry(telemetry)
-              .outcomeEvents(outcomeEvents)
-              .recovery(recovery.withEnabled(false))
-              .propertyResolver(key -> Optional.ofNullable(properties.get(key)))
-              .metadataAccessor(metadataAccessor)
-              .logger(logger);
+              .aggregateResolver(infrastructure.aggregateStore().orElseThrow())
+              .clock(infrastructure.clock());
+      infrastructure.customize(runtime);
+      runtime
+          .openTelemetry(openTelemetry)
+          .telemetry(telemetry)
+          .outcomeEvents(outcomeEvents)
+          .recovery(recovery.withEnabled(false))
+          .propertyResolver(key -> Optional.ofNullable(properties.get(key)))
+          .metadataAccessor(metadataAccessor);
       if (maxTotalRetryBackoff != null) {
         runtime.maxTotalRetryBackoff(maxTotalRetryBackoff);
       }
@@ -769,17 +841,12 @@ public final class SagaFixture {
       SagaRuntime started = runtime.build();
       started.start();
       return new SagaFixture(
+          infrastructure,
           started,
-          clock,
-          storage,
-          contexts,
-          aggregates,
-          interceptor,
-          transport,
-          logger,
+          started,
+          false,
           handlerMode,
           Set.copyOf(aggregateTypes),
-          Map.copyOf(compensations),
           recovery.enabled());
     }
 

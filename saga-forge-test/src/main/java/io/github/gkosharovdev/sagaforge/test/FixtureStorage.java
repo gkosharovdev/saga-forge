@@ -20,7 +20,7 @@ import java.util.Set;
  * transaction: a rollback restores the instances as they were at {@code begin()}. One unit of work
  * runs at a time, so {@link #findByIdAndLock} needs no lock.
  */
-final class FixtureStorage implements StorageProvider, FixtureTransactions.Participant {
+final class FixtureStorage implements StorageProvider, Participant {
 
   private record Snapshot(
       Map<String, SagaInstance> instances, Map<String, List<SagaLifecycleEntry>> history) {}

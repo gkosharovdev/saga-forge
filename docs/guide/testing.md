@@ -294,5 +294,8 @@ saga in a fixture test: register an event source for such an aggregate in the te
 - Aggregates without a no-argument constructor are not copied by the in-memory store, so a rolled-back change to one
   stays visible.
 
+To test the whole Spring application, services and listeners included, without a database, see
+[Spring context tests](spring-context-tests.md).
+
 The full API is in the [fixture README](../../saga-forge-test/README.md) and the
 [Javadoc](https://javadoc.io/doc/io.github.gkosharovdev/saga-forge-test).

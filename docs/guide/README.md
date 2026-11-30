@@ -16,8 +16,10 @@ snippet, so you can open it for the imports and the surrounding class.
 | [Deadlines](deadlines.md) | give a wait a time limit with `@StartDeadline`/`@DeadlineExpired`, or schedule a command for later |
 | [Vocabularies](vocabularies.md) | drive sagas from a domain marked only with jMolecules, or hand aggregate-held events to sagas |
 | [Testing](testing.md) | test a saga with `SagaFixture`, in memory |
+| [Spring context tests](spring-context-tests.md) | test the whole Spring application without a database |
 | [Operations](operations.md) | configure properties, Actuator, OpenTelemetry, schema upgrades |
 | [Database schema](schema.md) | create and upgrade Saga Forge's tables with its versioned migrations, or check a schema you manage |
+| [Process metadata](metadata.md) | carry correlation data (an MDC key, a tenant) with a saga and its messages |
 | [Limitations](limitations.md) | know what to design around in 0.5.0 |
 
 API reference: the Javadoc of every published module is on

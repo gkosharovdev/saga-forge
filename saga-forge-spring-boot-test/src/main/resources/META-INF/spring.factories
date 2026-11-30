@@ -1,0 +1,8 @@
+org.springframework.boot.autoconfigure.AutoConfigurationImportFilter=\
+io.github.gkosharovdev.sagaforge.spring.test.SagaForgeTestAutoConfigurationFilter
+
+org.springframework.test.context.ContextCustomizerFactory=\
+io.github.gkosharovdev.sagaforge.spring.test.SagaForgeTestContextCustomizerFactory
+
+org.springframework.test.context.TestExecutionListener=\
+io.github.gkosharovdev.sagaforge.spring.test.SagaStateResetTestExecutionListener

@@ -63,6 +63,11 @@ final class FixtureLogger implements System.Logger {
     }
   }
 
+  /** Forgets every logged exception. */
+  synchronized void clear() {
+    logged.clear();
+  }
+
   synchronized List<Logged> logged() {
     return List.copyOf(logged);
   }
