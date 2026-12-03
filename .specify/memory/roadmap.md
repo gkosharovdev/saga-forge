@@ -1,8 +1,10 @@
 # Saga Forge Roadmap: next features
 
-**Date**: 2026-11-19, updated 2026-11-24 after 011, 2026-11-26 after 015, 2026-11-27 after the 0.5.0 assessment | **Input**: booking-service feedback on 0.1.0
-(`booking-service/specs/060-saga-forge-migration/saga-forge-feedback.md`) and its 0.5.0 assessment
-(`saga-forge-0.5.0-assessment.md`, SF-14 to SF-18) | **Register**: gap IDs refer to
+**Date**: 2026-11-19, updated 2026-11-24 after 011, 2026-11-26 after 015, 2026-11-27 after the 0.5.0 assessment,
+2026-12-02 after the 060 migration findings | **Input**: booking-service feedback on 0.1.0
+(`booking-service/specs/060-saga-forge-migration/saga-forge-feedback.md`), its 0.5.0 assessment
+(`saga-forge-0.5.0-assessment.md`, SF-14 to SF-18) and its 0.6.0 migration (SF-21 to SF-24, issues #34 to #37) |
+**Register**: gap IDs refer to
 `.specify/memory/memory.md`
 
 This file turns adopter feedback into feature briefs that `/speckit-specify` can start from. Each brief is written in
@@ -47,6 +49,10 @@ The feedback's numbers (SF-n, W-n) are kept so the adopter can trace them.
 | Resilience4j interplay (user, 2026-11-27) | **Accept, P1** (022, G-ADOPT-11) | Division of labour documented: Resilience4j for timeouts, breakers and bulkheads around the outside call; Saga Forge for durable retries and the final decision. Starter adapter classifies `CallNotPermittedException`/`BulkheadFullException` transient. | No mapping of `ignoreExceptions` to final; no alias of Resilience4j annotations. |
 | SF-19 the domain exception's type in a command failure | **Accept, P1** (022, G-ADOPT-12) | Record the cause chain's types, or the type that decided the classification, beside `causeType`. | None. Until then, a handler that records a business rejection as a domain event needs no wrapper at all. |
 | SF-20 non-saga outbox command failures reported | **Accept, P1** (022, G-ADOPT-13) | A framework event for a non-saga outbox command that fails for good, delivered like outcome events, carrying 021's sender key. | None. |
+| SF-21 model collection fails on a stale library bean (#34) | **Accept, bug, patch 0.6.1** (G-ADOPT-14) | A `LinkageError`/`TypeNotPresentException` from a bean type outside the scanned packages means "not a model class", logged with bean and type; inside them startup still fails naming the class. | Restricting the bean loop to the scan packages: 008 FR-002 finds handler beans registered outside them, so that would break hosts. |
+| SF-22 set-aside turns root health `DOWN` (#35) | **Accept, bug (wrong default), patch 0.6.1, P1** (G-ADOPT-15) | A custom status (proposed `ATTENTION`) with the `setAside` detail; the root stays `UP` because Spring Boot ignores statuses not in its order, as for `DEGRADED`. Hosts opt back in with Boot's status order and HTTP mapping. | A Saga Forge property for it: Boot's own properties already express the opt-in. Registering into the `readiness` group: readiness should not depend on business state either. |
+| SF-23 no operator route to redeliver (#36) | **Accept, feature 023, P2** (G-ADOPT-16) | Message operations: list set-aside messages, redeliver, discard, with the operator recorded, through Actuator with Boot's access model like 015's `sagas` endpoint. | The issue's `saga-forge.actuator.write-operations` property: the starter already uses `management.endpoint.<id>.access` and a principal for writes (015). Bulk redelivery (as G-015-05). |
+| SF-24 outbox handler holds a transaction during a remote call (#37) | **Documentation now; probe in 022; API deferred** (G-ADOPT-17) | Recipe 4 states the handler runs in a transaction and what it holds (one connection per busy worker, bounded by `workers`); 022 tests a lazily connecting `DataSource` for service handlers. | `@CommandHandler(transaction = NONE)` rejected: it separates the consumed mark from the handler's writes. A two-phase handler deferred until an adopter shows connection pressure; it would change Properties 14/15. |
 | `FailureCategory` taxonomy (§2) | **Reject** | | Categories such as `BUSINESS_REJECTION` or `AUTHORIZATION` are application semantics. `causeType` plus `FailureClassification` lets the client map them. |
 | D1 to D5 documentation | **Accept now** | Doc fixes, no spec needed (G-DOC-03). | |
 
@@ -86,7 +92,9 @@ building on unfinished work.
 | 020 | Spring context tests without a database (**done** 2026-11-30, `specs/020-spring-context-tests`) | SF-12 | G-009-01 | W12 | P2 |
 | 021 | Sender-supplied command identity: idempotency keys for `send`, keyed `schedule` | SF-9, SF-15 | G-ADOPT-06, G-ADOPT-09 | W14, the stale-safe `dueAt` convention of W16 | P1 |
 | 022 | Failure policy for outbox commands: classification by type, per-command retry budget, failure reports, Resilience4j | SF-14, SF-16, SF-19, SF-20 | G-ADOPT-08, G-ADOPT-10, G-ADOPT-11, G-ADOPT-12, G-ADOPT-13, G-020-10 | the rejection-translating handlers, the Stripe-sized global budget | P1 |
-| 015b | Retry a failed saga from its failed step (moved after 022, 2026-11-27) | SF-5 | G-015-01 | — (booking-service does not need it) | P2 |
+| 0.6.1 | Patch: model collection tolerates unresolvable library beans; set-aside no longer turns root health `DOWN` (2026-12-02; **implemented** 2026-12-03, branch `fix/0.6.1-collector-and-health`); ahead of 021 | SF-21, SF-22 | G-ADOPT-14, G-ADOPT-15 | the springdoc pin's urgency; the `deploy` health group | P1 |
+| 023 | Message operations: list, redeliver and discard set-aside messages, audited (2026-12-02) | SF-23 | G-ADOPT-16 | the SQL redelivery runbook (W17) | P2 |
+| 015b | Retry a failed saga from its failed step (moved after 022, 2026-11-27; after 023, 2026-12-02) | SF-5 | G-015-01 | — (booking-service does not need it) | P2 |
 | later | Extra associations | SF-13 | G-ADOPT-07 | — | P3 |
 | later | Testing follow-ups from 020: outbox decorator hook in test mode, `@SpringBootTest` run in the repository, Modulith `Scenario`, one shared in-memory testkit | — | G-020-04, G-020-06 (with G-008-04), G-020-08 (with G-008-01), G-020-03 (with G-009-02) | — | P3 |
 
@@ -535,6 +543,10 @@ domain type (G-ADOPT-12). A non-saga outbox command that fails for good is set a
   rejects it with a clear message.
 - The starter's outbox post-processor keeps a bean's other roles: an `Outbox` that is also the `EventDispatcher` stays
   the dispatcher after `ApplicationEventPublishingOutbox` wraps it, or startup names the two-bean rule (G-020-10).
+- Added 2026-12-02 (SF-24, G-ADOPT-17): the Resilience4j recipe also says what an outbox handler's transaction holds
+  during a remote call, and a container test settles whether a lazily connecting `DataSource`
+  (`LazyConnectionDataSourceProxy`) keeps the connection out of a service handler's call until its first statement. If it
+  does, the recipe recommends it; if not, the recipe says so and G-ADOPT-17 stays open for an API.
 
 **Out of scope.** Failure categories with business meaning (rejected in the first verdict table). Durable step retry
 backoff (G-005-01, G-005-02), which may reuse 021's keyed scheduling later.
@@ -552,8 +564,99 @@ Resilience4j breaker leads to the relay's backoff, not to compensation; a compen
 rejection by the domain type; a policy's rejected outbox command produces one failure event the policy's module can
 listen for.
 
+### Triage of the 060 findings (2026-12-02)
+
+booking-service migrated all its sagas to 0.6.0 (spec 060, PR gkosharovdev/booking-service#74) and filed four findings.
+Each was checked against master on 2026-12-02; all four hold, and the code agrees with the issues except where noted.
+
+**SF-21 (#34), bug, patch 0.6.1.** `SagaModelCollector.collect()` loops over `getBeanDefinitionNames()` and calls
+`isModelClass(type)`, which calls `type.getDeclaredMethods()` with no guard. The package scan already treats an
+unloadable class as "not a candidate" (`DomainTypeFilter`, G-016-01); the bean loop is the only unguarded path. Fix:
+catch `LinkageError` and `TypeNotPresentException` around `isModelClass` in the bean loop; outside the scanned packages
+skip the bean with a DEBUG `System.Logger` entry naming bean and type; inside them throw
+`SagaForgeConfigurationException` naming the class, like `scan`. Out: restricting the loop to the scan packages
+(breaks hosts whose handler beans come from `@Import` or another package), a property to switch the loop off. Test: an
+`ApplicationContextRunner` bean whose method names a class removed from a child class loader.
+
+**SF-22 (#35), bug in a default, patch 0.6.1, P1.** `SagaForgeHealthIndicator.doHealthCheck` calls `builder.down()`
+when `counts().get(SET_ASIDE) > 0`. *Default decision:* set-aside stays out of the root status by default. Reasons: a
+set-aside message is a business event that a restart or a deploy cannot fix, so it must not fail liveness, readiness
+or deploy gates; Spring Boot 4 offers no way to drop one contributor from the root group (only disabling it, which
+loses the detail, or a separate group, which every host would have to invent); the starter already has the
+precedent of `DEGRADED`, a custom status that stays out of the root unless the host lists it in
+`management.endpoint.health.status.order` (verified: `SimpleStatusAggregator` filters statuses not in the order, Boot
+4.1.3). So: report a custom status (proposed `ATTENTION`, "messages wait for an operator") with the `setAside`
+detail; `DEGRADED` wins over it when both hold, since nothing is delivered then. A host that relied on `DOWN` adds
+`attention` to the status order before `up` and maps it to 503: two Boot properties, documented in the starter README
+and the guide. This is a behaviour change in a patch, acceptable before 1.0 and announced under "Changed"; the gauge
+stays the alerting signal. Out: a new Saga Forge property, the `readiness` group.
+
+**SF-23 (#36), missing feature, 023, P2.** Confirmed: `SagaForgeEndpoint` has one `@ReadOperation`;
+`MessageStoreQueries.redeliver` and `find` exist only in Java; nothing records who redelivered. The issue proposes a
+`saga-forge.actuator.write-operations` property; the code's established pattern (015's `SagasEndpoint`) is Boot's
+`management.endpoint.<id>.access` plus an authenticated principal, so 023 follows that. Overlaps: 015/015b's operator
+surface (same access rules, `OperatorRequest`, 409 answers); 015b may reuse redelivery as one source of a failed
+step's trigger event; 022's failure event for non-saga commands (SF-20) tells an application a message was set aside,
+023 lets an operator act on it. Brief below.
+
+**SF-24 (#37), documentation gap plus a deferred feature.** Confirmed: `CommandReceiver.receive` opens a unit of work,
+runs the handler, calls `OutboxCommand.inTransaction` (the consumed mark) in the same transaction and commits;
+`@CommandHandler` has no attributes. The issue says the guide advises remote calls outside any transaction "for saga
+steps"; the guide does not say that. Recipe 4 offers an outbox command for "a slow card charge" without saying the
+handler still runs in a transaction, which is the actual documentation gap. The cost is bounded: one pooled connection
+idle in transaction per busy relay worker (`saga-forge.transport.workers`, default 4); no saga instance lock is held.
+The three options:
+
+| | Relay retries | `COMMAND_FAILED` to the sending saga | Idempotency through `CommandId` |
+|---|---|---|---|
+| Two-phase handler (`prepare` outside, `record` inside) | unchanged: either phase throwing fails the delivery, backoff and set-aside as today | unchanged: the relay classifies whichever phase threw | the remote call is outside the consumed mark, so a crash between `prepare` and the commit repeats it: the provider key must be `commandId.value()`, as today. Local writes stay exactly once. Costs a new handler shape (Properties 14/15, scanner rules, a value handed from phase to phase), and aggregate handlers cannot use it (the aggregate is loaded in the transaction) |
+| `@CommandHandler(transaction = NONE)` | unchanged for exceptions | unchanged | the consumed mark needs a transaction of its own after the handler returns, so the handler's own short transactions and the mark are no longer atomic: local effects become at-least-once too, and `DomainEvents.record` has no unit of work. Breaks the guarantee 007 built ("a relayed command is marked consumed in its handler's transaction") |
+| Document the pattern only | unchanged | unchanged | unchanged: the provider key is `commandId.value()` (or the business key until 021) |
+
+Decision: document now (recipe 4, G-ADOPT-17), probe the lazy-connection pattern in 022's recipe test, defer the two-phase
+handler until an adopter shows connection pressure, reject `transaction = NONE`. Relation to SF-17 (one poll per outbox
+hop): splitting a remote call into its own command adds a hop, so the usual workaround costs latency; the two-phase
+handler would not.
+
+### 023: Message operations
+
+**Problem.** The in-memory transport sets a message aside after `max-attempts`, a `FinalFailure` or an unreadable
+payload, and only Java code can see or move it (`MessageStoreQueries.find`, `redeliver`). The starter's `sagaforge`
+endpoint shows counts only. Operators who fixed a cause run SQL against `saga_message_store`, which depends on internal
+columns, skips the relay signal and records no operator. A message that must never run has no supported way out
+(G-ADOPT-16).
+
+**Scope.**
+- Transport API: `MessageStoreQueries` gains a paged listing of set-aside messages (id, payload type, ordering key,
+  reason, attempts, set-aside time, saga id when saga-scoped), `redeliver(messageId, OperatorRequest)` and
+  `discard(messageId, OperatorRequest)` (`CANCELLED` with the reason), each answering applied or not applied with a
+  reason (as 015's `RepairResult`).
+- Audit: the operator, reason and time are recorded with the message, readable through the listing, and logged
+  (`saga.transport.message.redelivered`, `saga.transport.message.discarded`). Where they are stored (columns, or the
+  message's `metadata`) is a spec question; a new column means a Postgres migration (V7).
+- Starter: read operations on the `sagaforge` endpoint (or a `messages` endpoint); write operations off by default,
+  enabled with `management.endpoint.<id>.access=unrestricted`, an authenticated principal required, as `sagas` does.
+- Fixture and Spring test mode: an expectation for a discarded message beside `expectCommandSetAside`.
+- Telemetry: counter `saga_forge.message.operations{action}`.
+
+**Out of scope.** Bulk redelivery over a query (as G-015-05); editing a payload; operations on consumed messages;
+Modulith interop's registry (its own tools apply).
+
+**Constitution.** Principle I: Actuator stays in the starter; core gains no Spring type. Principle IV: no new storage
+or transport. `MessageStore` gains an operator-aware discard, covered by `MessageStoreContract`.
+
+**Spec questions.** Whether discarding a saga-scoped command whose saga was not yet told reports it (`receiveFailure`)
+or refuses it. Whether redelivery resets the attempt count. Whether discard reuses 017's `MessageStore.cancel` (today
+for pending scheduled messages). One endpoint or two.
+
+**Acceptance.** A command set aside because its handler threw is listed over Actuator, redelivered after the fix, runs
+once, and the listing shows the operator; a discarded message never runs and shows as `CANCELLED` with the reason;
+without a principal or with read-only access, the write answers 401/403.
+
 ### Later (P3)
 
+- **Two-phase outbox command handler (SF-24, G-ADOPT-17).** A remote call outside the handler's transaction, the result
+  recorded inside. Only if 022's lazy-connection probe fails and an adopter shows connection pressure.
 - **Extra associations (SF-13).** `SagaLifecycle.associateWith(property, value)` from a step, stored in
   `saga_association` (the schema already allows several rows). Routing and the duplicate-start check must consider
   every association.

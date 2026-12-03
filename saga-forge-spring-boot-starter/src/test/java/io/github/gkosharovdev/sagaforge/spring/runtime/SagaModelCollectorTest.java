@@ -15,6 +15,8 @@ import io.github.gkosharovdev.sagaforge.spring.fixtures.order.OrderProcessingSag
 import io.github.gkosharovdev.sagaforge.spring.fixtures.order.OrderRepository;
 import io.github.gkosharovdev.sagaforge.spring.fixtures.order.Payment;
 import io.github.gkosharovdev.sagaforge.spring.fixtures.order.PaymentService;
+import io.github.gkosharovdev.sagaforge.spring.runtime.stale.RemovedType;
+import io.github.gkosharovdev.sagaforge.spring.runtime.stale.StaleLibraryBean;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -92,6 +94,64 @@ class SagaModelCollectorTest {
     assertThatThrownBy(properties::validate)
         .isInstanceOf(SagaForgeConfigurationException.class)
         .hasMessageContaining("saga-forge.scan-packages");
+  }
+
+  @Test
+  @DisplayName(
+      "a bean outside the scanned packages whose methods cannot be resolved is skipped"
+          + " (G-ADOPT-14)")
+  void unresolvableLibraryBeanIsSkipped() throws Exception {
+    Class<?> stale = staleBeanType();
+    assertThatThrownBy(stale::getDeclaredMethods).isInstanceOf(NoClassDefFoundError.class);
+    beanFactory.registerBeanDefinition("staleLibraryBean", new RootBeanDefinition(stale));
+    AutoConfigurationPackages.register(beanFactory, ORDERS);
+
+    assertThat(collect(List.of())).containsExactlyElementsOf(ORDER_MODEL);
+  }
+
+  @Test
+  @DisplayName(
+      "inside the scanned packages an unresolvable bean type fails startup, naming the class")
+  void unresolvableBeanInScannedPackageFails() throws Exception {
+    beanFactory.registerBeanDefinition("staleLibraryBean", new RootBeanDefinition(staleBeanType()));
+
+    assertThatThrownBy(() -> collect(List.of(STALE)))
+        .isInstanceOf(SagaForgeConfigurationException.class)
+        .hasMessageContaining(StaleLibraryBean.class.getName())
+        .hasMessageContaining("staleLibraryBean")
+        .hasMessageContaining(RemovedType.class.getName().replace('.', '/'));
+  }
+
+  private static final String STALE = "io.github.gkosharovdev.sagaforge.spring.runtime.stale";
+
+  /** {@link StaleLibraryBean} loaded so that {@link RemovedType} is missing from its class path. */
+  private static Class<?> staleBeanType() throws ClassNotFoundException {
+    ClassLoader parent = SagaModelCollectorTest.class.getClassLoader();
+    ClassLoader hiding =
+        new ClassLoader(parent) {
+          @Override
+          protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (name.equals(RemovedType.class.getName())) {
+              throw new ClassNotFoundException(name);
+            }
+            if (!name.equals(StaleLibraryBean.class.getName())) {
+              return super.loadClass(name, resolve);
+            }
+            synchronized (getClassLoadingLock(name)) {
+              Class<?> loaded = findLoadedClass(name);
+              if (loaded != null) {
+                return loaded;
+              }
+              try (var in = parent.getResourceAsStream(name.replace('.', '/') + ".class")) {
+                byte[] bytes = in.readAllBytes();
+                return defineClass(name, bytes, 0, bytes.length);
+              } catch (java.io.IOException e) {
+                throw new ClassNotFoundException(name, e);
+              }
+            }
+          }
+        };
+    return Class.forName(StaleLibraryBean.class.getName(), false, hiding);
   }
 
   /** A handler host outside the scanned packages. */

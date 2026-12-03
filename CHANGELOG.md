@@ -2,6 +2,24 @@
 
 All notable changes to Saga Forge. Versions follow the `vX.Y.Z` release tags.
 
+## 0.6.1
+
+### Changed
+
+- **A set-aside message no longer makes the `sagaforge` health contributor `DOWN`.** It reports the custom status
+  `ATTENTION` with the `setAside` detail (`DEGRADED`, no active relay, takes precedence). Spring Boot leaves statuses
+  that are not in `management.endpoint.health.status.order` out of the overall `/actuator/health`, so one poisoned
+  message no longer fails liveness checks or deploy gates; alert on the `saga_forge.message_store.messages` gauge. To
+  keep the old effect, set `management.endpoint.health.status.order=down,out-of-service,attention,degraded,up,unknown`
+  and `management.endpoint.health.status.http-mapping.attention=503` (issue #35).
+
+### Fixed
+
+- **Model collection no longer fails on a library bean with an unresolvable signature.** A bean type outside the
+  scanned packages whose methods name a class missing from the class path (`LinkageError`, `TypeNotPresentException`)
+  is skipped and logged at DEBUG (`saga.model.bean.skipped`); inside the scanned packages startup still fails, now
+  naming the class and the bean (issue #34).
+
 ## Unreleased
 
 ### Added

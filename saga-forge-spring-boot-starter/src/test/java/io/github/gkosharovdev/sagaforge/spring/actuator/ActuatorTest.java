@@ -31,6 +31,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import org.assertj.core.api.InstanceOfAssertFactories;
 import org.junit.jupiter.api.DisplayName;
@@ -38,6 +39,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.actuate.endpoint.annotation.DeleteOperation;
 import org.springframework.boot.actuate.endpoint.annotation.WriteOperation;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.health.actuate.endpoint.HttpCodeStatusMapper;
+import org.springframework.boot.health.actuate.endpoint.SimpleHttpCodeStatusMapper;
+import org.springframework.boot.health.actuate.endpoint.SimpleStatusAggregator;
+import org.springframework.boot.health.actuate.endpoint.StatusAggregator;
 import org.springframework.boot.health.contributor.Status;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -139,7 +144,8 @@ class ActuatorTest {
 
   @Test
   @DisplayName(
-      "payload and health: DEGRADED before any relay led, UP as the active relay, DOWN with setAside")
+      "payload and health: DEGRADED before any relay led, UP as the active relay, ATTENTION with"
+          + " setAside")
   void payloadAndHealth() {
     InMemoryTransport transport = transport();
     SagaForgeEndpoint endpoint = new SagaForgeEndpoint(transport.queries(), transport::leadership);
@@ -178,8 +184,67 @@ class ActuatorTest {
     assertThat(payload).containsKey("counts").doesNotContainKey("oldestUnconsumed");
     assertThat(payload.get("counts"))
         .isEqualTo(Map.of("CANCELLED", 0, "CONSUMED", 0, "SET_ASIDE", 1, "UNCONSUMED", 0));
-    assertThat(health.health().getStatus()).isEqualTo(Status.DOWN);
-    assertThat(health.health().getDetails()).containsEntry("setAside", 1);
+    assertThat(health.health().getStatus()).isEqualTo(SagaForgeHealthIndicator.ATTENTION);
+    assertThat(health.health().getDetails())
+        .containsEntry("setAside", 1)
+        .containsEntry("reason", "messages are set aside and wait for an operator");
+  }
+
+  @Test
+  @DisplayName(
+      "a set-aside message leaves the overall status UP by default; the status order opts in"
+          + " (G-ADOPT-15)")
+  void setAsideStaysOutOfTheRootByDefault() {
+    Set<Status> statuses = Set.of(Status.UP, SagaForgeHealthIndicator.ATTENTION);
+
+    assertThat(StatusAggregator.getDefault().getAggregateStatus(statuses)).isEqualTo(Status.UP);
+    assertThat(HttpCodeStatusMapper.DEFAULT.getStatusCode(Status.UP)).isEqualTo(200);
+
+    Status optedIn =
+        new SimpleStatusAggregator("down", "out-of-service", "attention", "up", "unknown")
+            .getAggregateStatus(statuses);
+    assertThat(optedIn).isEqualTo(SagaForgeHealthIndicator.ATTENTION);
+    assertThat(new SimpleHttpCodeStatusMapper(Map.of("attention", 503)).getStatusCode(optedIn))
+        .isEqualTo(503);
+  }
+
+  @Test
+  @DisplayName("leaderless wins over set-aside; the setAside detail stays")
+  void leaderlessWinsOverSetAside() {
+    InMemoryTransport transport = transport();
+    SagaForgeHealthIndicator health = health(transport);
+    transport.start(
+        event -> {
+          throw new IllegalStateException("receiver failed");
+        },
+        null);
+    try {
+      transport.dispatcher().dispatch(new Unrouted("o-2"));
+      await(
+          () -> transport.queries().status().counts().get(MessageStatus.SET_ASIDE) == 1,
+          Duration.ofSeconds(5),
+          "the message to be set aside");
+    } finally {
+      transport.stop(Duration.ofSeconds(2));
+    }
+    Instant now = Instant.now();
+    LeaderLease stale =
+        new LeaderLease(
+            "other",
+            "host-b",
+            7,
+            now.minus(LEASE.multipliedBy(3)),
+            now.minus(LEASE.multipliedBy(2)));
+    SagaForgeHealthIndicator leaderless =
+        new SagaForgeHealthIndicator(
+            transport.queries(),
+            () -> new LeadershipStatus(RelayRole.STANDBY, "me", stale, now),
+            LEASE,
+            Clock.systemUTC());
+
+    assertThat(health.health().getStatus()).isEqualTo(SagaForgeHealthIndicator.ATTENTION);
+    assertThat(leaderless.health().getStatus()).isEqualTo(SagaForgeHealthIndicator.DEGRADED);
+    assertThat(leaderless.health().getDetails()).containsEntry("setAside", 1);
   }
 
   @Test

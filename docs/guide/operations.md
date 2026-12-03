@@ -95,11 +95,21 @@ management.endpoints.web.exposure.include=health,sagaforge
   version in Saga Forge's history (with `migrate`) and the startup check's result:
   `"schema": { "mode": "migrate", "version": "V5 (saga operations)", "check": "PASSED", "failures": 0, "warnings": 0 }`.
   See [Database schema](schema.md).
-- The `sagaforge` health contributor is `DOWN` with a `setAside` detail while any message waits for an operator (a
-  delivery that failed `saga-forge.transport.max-attempts` times), `DEGRADED` while no instance has led the message
-  store for longer than one leadership lease, and `UP` otherwise. Its details carry `role`, `fencingToken` and, on a
-  standby, `leader` as `holderId@holderHost`. Spring Boot leaves `DEGRADED` out of the overall health unless you add
-  it to `management.endpoint.health.status.order` (see [Running several instances](#running-several-instances)).
+- The `sagaforge` health contributor is `DEGRADED` while no instance has led the message store for longer than one
+  leadership lease, otherwise `ATTENTION` while any message waits for an operator (set aside, see
+  [Messages set aside](#messages-set-aside)), and `UP` otherwise. A `setAside` detail counts the waiting messages
+  whatever the status. Its details also carry `role`, `fencingToken` and, on a standby, `leader` as
+  `holderId@holderHost`. Spring Boot leaves both custom statuses out of the overall `/actuator/health` unless you add
+  them to `management.endpoint.health.status.order` (see [Running several instances](#running-several-instances)), so
+  a set-aside message never fails a liveness check or a deploy gate by default: alert on the
+  `saga_forge_message_store_messages` gauge instead (see [Telemetry reference](#telemetry-reference)). Before 0.6.1 a set-aside message made the contributor `DOWN`; to keep that effect, list
+  `attention` in the order and map it to 503:
+
+  ```properties
+  management.endpoint.health.status.order=down,out-of-service,attention,degraded,up,unknown
+  management.endpoint.health.status.http-mapping.attention=503
+  management.endpoint.health.status.http-mapping.degraded=200
+  ```
 - Switch them off with `management.endpoint.sagaforge.enabled=false` and `management.health.sagaforge.enabled=false`.
 - The `sagas` endpoint lists, shows and repairs saga instances; see [Operating saga instances](#operating-saga-instances).
 

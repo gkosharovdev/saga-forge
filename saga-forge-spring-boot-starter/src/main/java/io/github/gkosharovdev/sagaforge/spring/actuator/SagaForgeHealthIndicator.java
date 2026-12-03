@@ -14,16 +14,26 @@ import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.Status;
 
 /**
- * {@code DOWN} while messages are set aside and wait for an operator ({@code
- * specs/008-spring-boot-starter} FR-020); otherwise {@link #DEGRADED} while no relay has led the
- * message store for longer than one leadership lease ({@code specs/013-active-standby-relay}
- * FR-023); {@code UP} otherwise. Details name this instance's role and the leader's fencing token.
+ * {@link #DEGRADED} while no relay has led the message store for longer than one leadership lease
+ * ({@code specs/013-active-standby-relay} FR-023); otherwise {@link #ATTENTION} while messages are
+ * set aside and wait for an operator, with the {@code setAside} detail; {@code UP} otherwise.
+ * Details name this instance's role and the leader's fencing token.
+ *
+ * <p>Neither custom status is in Spring Boot's default status order, so neither changes the overall
+ * {@code /actuator/health} unless the application adds it to {@code
+ * management.endpoint.health.status.order}. Until 0.6.1 a set-aside message reported {@code DOWN}
+ * (memory.md G-ADOPT-15): a business-level problem that no restart or deploy fixes must not fail
+ * liveness checks or deploy gates.
  */
 public class SagaForgeHealthIndicator extends AbstractHealthIndicator {
 
   /** No relay delivers: the last leadership expired more than one lease ago, or none was seen. */
   public static final Status DEGRADED =
       new Status("DEGRADED", "no active relay for longer than the leadership lease");
+
+  /** Messages are set aside and wait for an operator; the {@code setAside} detail counts them. */
+  public static final Status ATTENTION =
+      new Status("ATTENTION", "messages are set aside and wait for an operator");
 
   private final MessageStoreQueries queries;
   private final Supplier<LeadershipStatus> leadership;
@@ -69,12 +79,15 @@ public class SagaForgeHealthIndicator extends AbstractHealthIndicator {
   protected void doHealthCheck(Health.Builder builder) {
     LeadershipStatus status = leadership.get();
     int setAside = queries.status().counts().getOrDefault(MessageStatus.SET_ASIDE, 0);
-    if (setAside > 0) {
-      builder.down().withDetail("setAside", setAside);
-    } else if (status.isLeaderless(clock.instant(), leaseDuration)) {
+    if (status.isLeaderless(clock.instant(), leaseDuration)) {
       builder.status(DEGRADED).withDetail("reason", DEGRADED.getDescription());
+    } else if (setAside > 0) {
+      builder.status(ATTENTION).withDetail("reason", ATTENTION.getDescription());
     } else {
       builder.up();
+    }
+    if (setAside > 0) {
+      builder.withDetail("setAside", setAside);
     }
     builder.withDetail("role", status.role().name());
     status
