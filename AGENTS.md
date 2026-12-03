@@ -302,6 +302,10 @@
   guide page `docs/guide/spring-context-tests.md`.
 - With 020 (Spring context tests) the whole build, container suites included (`mvn -Pcontainer-tests verify`), passed on
   2026-11-30 (2,499 tests, 0 failures; 8 skipped, as with 019); the release build `-P release` with Javadoc also passes.
+- Patch 0.6.1 (memory.md G-ADOPT-14, G-ADOPT-15; booking-service SF-21, SF-22): `SagaModelCollector` skips a bean type
+  outside the scanned packages whose signatures cannot be resolved (inside them startup still fails, naming the class),
+  and `SagaForgeHealthIndicator` reports `ATTENTION` (not `DOWN`) while messages are set aside, so the overall
+  `/actuator/health` stays `UP` unless the host lists `attention` in Boot's status order.
 - Released to Maven Central (memory.md DEC-REL-01): Apache-2.0, `release` profile in the root POM, `release.yml`
   publishes on a `vX.Y.Z` tag. Published: core, runtime, test, transport-inmemory, storage-postgres, starter (plus the
   test jars of core, runtime and the transport). Keep the release build green: `mvn -P release -Dgpg.skip -DskipTests

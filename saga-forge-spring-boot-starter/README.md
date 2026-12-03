@@ -27,7 +27,7 @@ Requires Java 21 and Spring Boot 4.1.
 | Aggregate event sources | every `AggregateEventSource` bean, asked in `@Order` order after each aggregate command handler; none by default (Spring Data `@DomainEvents` reach sagas through the inbound route) | — (define or omit the beans) |
 | Lifecycle | the runtime starts after the context refreshed, then the transport; on shutdown the transport stops first | — |
 | Spring Modulith | with its event publication registry present, the transport stores its messages there: one outbox | `saga-forge.transport.modulith-interop=false` |
-| Actuator | with Actuator present, a read-only `sagaforge` endpoint (counts, leadership, `vocabularies`, `eventSources`, `metadata`) and a `sagaforge` health indicator (`DOWN` while messages are set aside, `DEGRADED` while no relay leads) | Spring Boot's `management.*` properties |
+| Actuator | with Actuator present, a read-only `sagaforge` endpoint (counts, leadership, `vocabularies`, `eventSources`, `metadata`) and a `sagaforge` health indicator (`ATTENTION` while messages are set aside, `DEGRADED` while no relay leads; neither changes the overall health by default) | Spring Boot's `management.*` properties |
 | OpenTelemetry | the application's `OpenTelemetry` bean (Spring Boot's OpenTelemetry setup, or Micrometer Tracing's OpenTelemetry bridge) handed to the runtime and the transport: saga spans inside the request's trace, saga metrics, trace context stored with every message | `SagaForgeTelemetry`, or `saga-forge.telemetry.*` |
 
 Every bean backs off when the application defines one of the same type. Two `SagaRuntime` beans fail startup.
@@ -238,9 +238,20 @@ With Postgres storage, `schema` shows the `initialize-schema` mode, the version 
 startup schema check's result. `metadata` names the process-metadata accessor: `none`, `mdc` with the configured
 `mdcKeys` (`saga-forge.metadata.mdc-keys`), or the class of an application `MetadataAccessor` bean.
 
-The `sagaforge` health contributor is `DOWN` with a `setAside` detail while any message waits for an operator,
-`DEGRADED` while no relay has led the message store for longer than one leadership lease, and `UP` otherwise. Its
-details name this instance's `role`, the `fencingToken` and, on a standby, the `leader` (`holderId@holderHost`).
+The `sagaforge` health contributor is `DEGRADED` while no relay has led the message store for longer than one
+leadership lease, otherwise `ATTENTION` while any message waits for an operator, and `UP` otherwise; a `setAside`
+detail counts the waiting messages. Its details name this instance's `role`, the `fencingToken` and, on a standby,
+the `leader` (`holderId@holderHost`). Spring Boot leaves both custom statuses out of the overall `/actuator/health`
+unless they are in `management.endpoint.health.status.order`, so a set-aside message does not fail liveness checks or
+deploy gates; alert on the `saga_forge.message_store.messages` gauge. Until 0.6.1 it made the contributor `DOWN`; to
+keep that effect:
+
+```properties
+management.endpoint.health.status.order=down,out-of-service,attention,degraded,up,unknown
+management.endpoint.health.status.http-mapping.attention=503
+management.endpoint.health.status.http-mapping.degraded=200
+```
+
 Switch them off with `management.endpoint.sagaforge.enabled=false` and `management.health.sagaforge.enabled=false`.
 
 ### Operating sagas: the `sagas` endpoint and recovery

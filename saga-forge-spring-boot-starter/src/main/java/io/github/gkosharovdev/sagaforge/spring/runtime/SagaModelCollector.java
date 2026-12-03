@@ -5,6 +5,7 @@ import io.github.gkosharovdev.sagaforge.core.annotation.AggregateSaver;
 import io.github.gkosharovdev.sagaforge.core.annotation.Saga;
 import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
 import io.github.gkosharovdev.sagaforge.spring.SagaForgeConfigurationException;
+import java.lang.System.Logger.Level;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -30,6 +31,9 @@ import org.springframework.util.ClassUtils;
  * DomainTypes} ({@code specs/016-marker-spi-jmolecules}).
  */
 public final class SagaModelCollector {
+
+  private static final System.Logger LOGGER =
+      System.getLogger("io.github.gkosharovdev.sagaforge.spring");
 
   private final ListableBeanFactory beanFactory;
   private final List<String> extraPackages;
@@ -71,7 +75,7 @@ public final class SagaModelCollector {
     packages.forEach(name -> found.addAll(scan(name)));
     for (String beanName : beanFactory.getBeanDefinitionNames()) {
       Class<?> type = beanFactory.getType(beanName, false);
-      if (type != null && isModelClass(ClassUtils.getUserClass(type))) {
+      if (type != null && isModelBean(beanName, ClassUtils.getUserClass(type), packages)) {
         found.add(ClassUtils.getUserClass(type));
       }
     }
@@ -86,6 +90,46 @@ public final class SagaModelCollector {
       return 0;
     }
     return domainTypes.isAggregate(type) ? 2 : 1;
+  }
+
+  /**
+   * Whether a bean's type belongs to the model. A type whose signatures name a class missing from
+   * the class path (a {@link LinkageError} or {@link TypeNotPresentException} while it is
+   * inspected) is not part of the model when it lies outside the scanned packages: typically a
+   * library bean the application never calls (memory.md G-ADOPT-14). Inside them startup fails,
+   * naming the class, as the package scan does.
+   */
+  private boolean isModelBean(String beanName, Class<?> type, Set<String> packages) {
+    try {
+      return isModelClass(type);
+    } catch (LinkageError | TypeNotPresentException unresolvable) {
+      if (inPackages(type, packages)) {
+        throw new SagaForgeConfigurationException(
+            "Saga model class "
+                + type.getName()
+                + " (bean '"
+                + beanName
+                + "') cannot be inspected: "
+                + unresolvable,
+            "Check the class and its dependencies, or exclude its package from"
+                + " saga-forge.scan-packages.");
+      }
+      LOGGER.log(
+          Level.DEBUG,
+          () ->
+              "saga.model.bean.skipped bean="
+                  + beanName
+                  + " type="
+                  + type.getName()
+                  + " cause="
+                  + unresolvable);
+      return false;
+    }
+  }
+
+  private static boolean inPackages(Class<?> type, Set<String> packages) {
+    String name = type.getName();
+    return packages.stream().anyMatch(p -> name.startsWith(p + "."));
   }
 
   /**
