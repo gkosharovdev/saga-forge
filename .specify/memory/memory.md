@@ -1172,6 +1172,10 @@ was kept out of the library are in `.specify/memory/roadmap.md`:
     reports (cause types, non-saga commands), Resilience4j interplay (G-ADOPT-08, G-ADOPT-10 to G-ADOPT-13)
 13. 015b retry a failed saga from its failed step (G-015-01), moved after 022: booking-service does not need it
 
+Added 2026-12-02 from booking-service's 060 migration (G-ADOPT-14 to G-ADOPT-17): patch 0.6.1 for the model collector
+(G-ADOPT-14) and the health default (G-ADOPT-15), ahead of 021; 023 message operations (G-ADOPT-16) after 022 and before
+015b; outbox handlers' transaction documented now and probed in 022 (G-ADOPT-17), no new API.
+
 Order revised 2026-11-27 (user) after booking-service's 0.5.0 assessment: 021 and 022 remove the workarounds that are
 awkward in client code; 015b follows. The assessment recommends migrating on 0.5.0 now.
 
@@ -1517,6 +1521,62 @@ Gaps found by the first migration attempt. Feature briefs and the verdict on eac
   set-aside non-saga command (`expectCommandSetAside`, FR-017a). Confirmed 2026-11-30: `ImmediateSendRollbackContainerTest`
   (starter, Postgres) and `TestModeTransactionsTest` (d) (both transaction managers) both end in
   `UnexpectedRollbackException` when a transactional caller swallows a failing immediate send.
+
+## Adopter feedback (booking-service 060 migration, 2026-12-02)
+
+Found while booking-service migrated every saga to 0.6.0 (its spec 060, PR gkosharovdev/booking-service#74). Triage and
+targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
+
+### G-ADOPT-14: Model collection fails on any bean type whose methods cannot be resolved
+- **Description**: `SagaModelCollector.collect()` calls `isModelClass` on the type of every bean definition, and
+  `isModelClass` calls `getDeclaredMethods()`. A third-party bean whose signatures name a class missing from the class
+  path throws `NoClassDefFoundError` out of `collect()`, and the whole context fails, although the application never
+  calls that code. The package scan already tolerates this (`DomainTypeFilter` treats a `LinkageError` as "not a
+  candidate", G-016-01); the bean loop does not. Confirmed on master (2026-12-02).
+- **Origin**: booking-service SF-21, issue #34 (springdoc 2.8.4 against Spring Data 4.1).
+- **Status**: closed for 0.6.1 (2026-12-03, branch `fix/0.6.1-collector-and-health`; `SagaModelCollector.isModelBean`,
+  `SagaModelCollectorTest` with a class loader that hides a signature's type). Was: open, bug, patch 0.6.1: treat a
+  `LinkageError` or `TypeNotPresentException` from a bean type outside the
+  scanned packages as "not a model class" and log it naming the bean and type; inside the scanned packages keep
+  failing startup with a `SagaForgeConfigurationException` naming the class. The bean loop itself stays (008 FR-002
+  finds handler beans registered outside the packages).
+
+### G-ADOPT-15: A set-aside message turns the application's root health DOWN
+- **Description**: `SagaForgeHealthIndicator.doHealthCheck` reports `DOWN` while any message is `SET_ASIDE` (008
+  FR-020), and Spring Boot puts every contributor in the root `/actuator/health`. One poisoned command fails deploy
+  gates and container health checks until an operator acts; Spring Boot 4 can only disable the contributor or define a
+  separate group, not drop it from the root. A set-aside message is a business-level alert, already covered by the
+  message-store gauge (`saga_forge_message_store_messages{saga_forge_message_status="SET_ASIDE"}`, guide "Alerts"). Confirmed on master (2026-12-02).
+- **Origin**: booking-service SF-22, issue #35.
+- **Status**: closed for 0.6.1 (2026-12-03, branch `fix/0.6.1-collector-and-health`; `SagaForgeHealthIndicator.ATTENTION`,
+  `ActuatorTest` checks Boot's default aggregator and the opt-in order). Was: open, bug (wrong default), patch 0.6.1
+  with a "Changed" note: the indicator reports a custom status (proposed `ATTENTION`) with the `setAside` detail. Spring Boot's `SimpleStatusAggregator` ignores statuses missing
+  from `management.endpoint.health.status.order` (checked against 4.1.3), so the root stays `UP` by default, as it
+  already does for `DEGRADED`; a host that wants the old behaviour adds the status to the order and maps it to 503.
+  Leaderless (`DEGRADED`) takes precedence over set-aside. No new Saga Forge property.
+
+### G-ADOPT-16: No operator route to list, redeliver or discard set-aside messages
+- **Description**: `MessageStoreQueries.redeliver` (007 FR-023) and `find(MessageQuery)` exist in Java only. The
+  `sagaforge` endpoint has a single `@ReadOperation` (counts, leadership); 015 added operator writes only for saga
+  instances (`sagas` endpoint). Operators fall back to SQL copied from `PostgresMessageStore.redeliver`, which skips the
+  relay signal and records no operator. Redelivery leaves no trace of who asked for it in any store. G-008-02 (closed
+  by 015) covered instances only; its redelivery half was never built.
+- **Origin**: booking-service SF-23, issue #36.
+- **Status**: open, missing feature, roadmap 023 (message operations).
+
+### G-ADOPT-17: An outbox command's handler always runs inside a database transaction
+- **Description**: `CommandReceiver.receive` runs the handler in a unit of work of its own and marks the message
+  consumed in that unit of work's transaction (`OutboxCommand.inTransaction`). A handler that calls a remote API holds
+  a pooled connection, idle in transaction, for the call; at most `saga-forge.transport.workers` (default 4) at once.
+  `@CommandHandler` has no attributes. The guide's recipe 4 ("Outbox commands") presents an outbox command as the answer
+  to "a slow card charge" without saying the handler still runs in a transaction. Confirmed on master (2026-12-02).
+- **Origin**: booking-service SF-24, issue #37.
+- **Status**: open. Documentation now (recipe 4 and the 022 Resilience4j recipe: what the handler's transaction holds,
+  the bound, timeouts, `CommandId` as the provider key); 022 tests whether a lazily connecting `DataSource`
+  (Spring's `LazyConnectionDataSourceProxy`) keeps the connection out of a service handler's remote call. An API for a
+  call outside the transaction (a two-phase handler) is deferred until an adopter shows connection pressure;
+  `@CommandHandler(transaction = NONE)` is rejected: it splits the consumed mark from the handler's writes, so local
+  effects become at-least-once and recorded events have no unit of work.
 
 ## Saga outcome events (011)
 
