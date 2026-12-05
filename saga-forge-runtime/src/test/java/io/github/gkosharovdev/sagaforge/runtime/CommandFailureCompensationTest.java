@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
+import io.github.gkosharovdev.sagaforge.core.command.IdempotencyKey;
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTrigger;
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTriggerKind;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
@@ -13,6 +14,7 @@ import io.github.gkosharovdev.sagaforge.core.outcome.FailurePhase;
 import io.github.gkosharovdev.sagaforge.core.outcome.OutcomeTrigger;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaCompensated;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaFailed;
+import io.github.gkosharovdev.sagaforge.core.spi.CommandFailure;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaConcurrencyConflictException;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaFailure;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaInstance;
@@ -145,5 +147,39 @@ class CommandFailureCompensationTest {
     assertThat(fixture.transport().setAsides())
         .extracting(setAside -> setAside.ending())
         .containsExactly(Ending.ROLLED_BACK, Ending.COMMITTED);
+  }
+
+  @Test
+  @DisplayName(
+      "021 (T026): a step's keyed command that failed for good compensates the saga, naming the"
+          + " command type")
+  void keyedStepCommandCompensates() {
+    String sagaId = fixture.packed("p-1");
+    CommandId sent = fixture.sent(ShipParcel.class);
+    CommandId keyed =
+        CommandId.keyed(ShipParcel.class, IdempotencyKey.of("parcel-p-1"))
+            .inStep(sagaId, sent.stepName(), sent.ordinal());
+
+    fixture.transport().reportFailure(report(keyed, FailureClassification.FINAL, 1));
+
+    SagaInstance instance = fixture.committed(sagaId);
+    assertThat(instance.status()).isEqualTo(SagaStatus.COMPENSATED);
+    assertThat(instance.compensationTrigger().kind())
+        .isEqualTo(CompensationTriggerKind.COMMAND_FAILED);
+    assertThat(instance.compensationTrigger().stepName()).isEqualTo(ParcelSaga.PACK);
+    assertThat(instance.compensationTrigger().commandType()).isEqualTo(SHIP);
+  }
+
+  @Test
+  @DisplayName(
+      "021 (T026): a keyed command a policy stored first carries no saga, so its failure cannot be"
+          + " reported to one")
+  void policyFirstKeyedCommandIsNotReported() {
+    String sagaId = fixture.packed("p-1");
+    CommandId policyFirst = CommandId.keyed(ShipParcel.class, IdempotencyKey.of("parcel-p-1"));
+
+    assertThatThrownBy(() -> new CommandFailure(policyFirst, FailureClassification.FINAL, CAUSE, 1))
+        .isInstanceOf(IllegalArgumentException.class);
+    assertThat(fixture.committed(sagaId).status()).isEqualTo(SagaStatus.RUNNING);
   }
 }

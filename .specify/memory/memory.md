@@ -1167,7 +1167,8 @@ was kept out of the library are in `.specify/memory/roadmap.md`:
 8. 018 versioned schema migrations (G-003-25) - done 2026-11-27 (`specs/018-versioned-schema-migrations`)
 9. 019 process metadata (G-ADOPT-05) - done 2026-11-27 (`specs/019-process-metadata`)
 10. 020 Spring context tests without a database (G-009-01; needs a scope decision, Principle IV)
-11. 021 sender-supplied command identity: idempotency keys for `send` and keyed `schedule` (G-ADOPT-06, G-ADOPT-09)
+11. 021 sender-supplied command identity: idempotency keys for `send` and keyed `schedule` (G-ADOPT-06, G-ADOPT-09) -
+    done 2026-12-05 (`specs/021-sender-command-identity`)
 12. 022 failure policy for outbox commands: classification by exception type, per-command retry budget, failure
     reports (cause types, non-saga commands), Resilience4j interplay (G-ADOPT-08, G-ADOPT-10 to G-ADOPT-13)
 13. 015b retry a failed saga from its failed step (G-015-01), moved after 022: booking-service does not need it
@@ -1435,7 +1436,8 @@ Gaps found by the first migration attempt. Feature briefs and the verdict on eac
   `dueAt`, the aggregate ignores a stale one) does not stop two commands scheduled for the same due time (a reminder
   sent twice), and handlers keep two idempotency paths (`commandId.value()` from sagas, a business key from policies).
 - **Origin**: booking-service feedback SF-9 (W14); 0.5.0 assessment SF-15 (2026-11-27), see G-ADOPT-09.
-- **Status**: open, roadmap 021 (sender-supplied command identity, with G-ADOPT-09), next after 020.
+- **Status**: closed by `specs/021-sender-command-identity` (2026-12-05): `CommandGateway.send(command, IdempotencyKey)`
+  gives a key-derived `CommandId` and stores an outbox command once while retained (Property 51).
 
 ### G-ADOPT-07: An instance has exactly one association
 - **Description**: the association is set at start and cannot be extended, so every event a saga reacts to must carry
@@ -1460,7 +1462,8 @@ Gaps found by the first migration attempt. Feature briefs and the verdict on eac
   policy schedules twice, and the id must be stored on the aggregate to be cancelled later. Same root cause as
   G-ADOPT-06.
 - **Origin**: booking-service 0.5.0 assessment SF-15 (their fit-check item R6, not built in 0.5.0).
-- **Status**: open, roadmap 021 (with G-ADOPT-06).
+- **Status**: closed by `specs/021-sender-command-identity` (2026-12-05): keyed `schedule` (schedule-if-absent),
+  `reschedule`, and `ScheduledCommandId.of(type, key)` for cancel and reschedule without storing the handle.
 
 ### G-ADOPT-10: One transport-wide retry budget for every outbox command
 - **Description**: `saga-forge.transport.max-attempts`, `initial-backoff` and `max-backoff` are global. A remote payment
@@ -2159,8 +2162,9 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
   duplicate. The application's doubles are not reset (G-020-02). The Spring example's context test therefore runs its
   scenarios without a reset between them.
 - **Origin**: `specs/020-spring-context-tests` implementation (T024), 2026-11-30.
-- **Status**: accepted (documented in the guide; revisit with an id offset per reset if adopters ask); roadmap 021's
-  key-derived ids remove it for keyed sends.
+- **Status**: accepted, narrowed by 021 (2026-12-05): key-derived ids are the same before and after a reset, so a
+  stand-in keyed by `commandId.value()` of a keyed send sees the same key only for the same business intent;
+  position-based saga ids and command ids still restart (revisit with an id offset per reset if adopters ask).
 
 ### G-020-10: An `Outbox` bean that is also the `EventDispatcher` loses its dispatcher type in the starter
 - **Description**: the starter's `ApplicationEventsConfiguration` post-processes every `Outbox` bean into an
@@ -2192,3 +2196,48 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
   `operations().findByAssociation(...)` to see them all. Behaviour change for fixture tests that relied on the old pick.
 - **Origin**: `specs/020-spring-context-tests` implementation (T033), 2026-11-30.
 - **Status**: closed (fixed; noted in `saga-forge-test/README.md`).
+
+## Sender-supplied command identity (021)
+
+### G-021-01: A dropped duplicate's payload is not compared
+- **Description**: a keyed send or schedule whose id is already stored is dropped without comparing payloads, so a
+  rerun that carries a different command under the same type and key keeps the first one silently (apart from the
+  `saga.command.duplicate` line). Comparing would need the stored payload decoded on the sending path.
+- **Origin**: `specs/021-sender-command-identity` research R6, 2026-12-05.
+- **Status**: accepted (documented in the guide's limitations).
+
+### G-021-02: An immediate keyed command is deduplicated only within one unit of work
+- **Description**: an `IN_UNIT_OF_WORK` keyed command stores no message; a repeat in the same unit of work is skipped,
+  but in separate units of work the handler runs each time, with the same `CommandId`, and deduplicates on it (D5).
+- **Origin**: `specs/021-sender-command-identity` D5, 2026-12-05.
+- **Status**: accepted (by design; documented).
+
+### G-021-03: A key is free again after the retention sweep
+- **Description**: the store keeps no key table: a key is used while its message is retained, in any status, and the
+  retention sweep (`saga-forge.transport.retention`, 7 days) frees it. A policy rerun later than that stores a new
+  command.
+- **Origin**: `specs/021-sender-command-identity` D2, 2026-12-05.
+- **Status**: accepted (documented; lengthen the retention where reruns can come later).
+
+### G-021-04: The Kafka transport must carry the keyed identity
+- **Description**: when the Kafka transport is built, it must carry a keyed command's `CommandId` (value, scope and
+  the `keyed` flag) as message key or header, and deduplicate on it where it stores messages, or Property 51 does not
+  hold there.
+- **Origin**: `specs/021-sender-command-identity` research R14, 2026-12-05.
+- **Status**: open (with the Kafka transport).
+
+### G-021-05: A concurrent second sender waits for the first in Postgres
+- **Description**: two transactions inserting the same keyed message id: the second `INSERT ... ON CONFLICT DO
+  NOTHING` waits on the first's uncommitted row until it commits (then stores nothing) or rolls back (then inserts).
+  The in-memory store emulates the wait. A long sender transaction therefore delays a racing one.
+- **Origin**: `specs/021-sender-command-identity` research R4, 2026-12-05.
+- **Status**: accepted (documented).
+
+### G-021-06: A saga step's keyed send after a policy's is a repeat without saga scope
+- **Description**: the keyed message id is the same with or without the saga scope. If a policy stores a keyed command
+  first and a saga step later sends the same type and key, the step's send is dropped as a repeat; the stored command
+  carries no saga, so its failure for good is set aside without compensating that saga (`CommandFailure` requires a
+  saga-scoped id, and the relay reports only those). Tested in `CommandFailureCompensationTest`.
+- **Origin**: `specs/021-sender-command-identity` implementation (T026), 2026-12-05.
+- **Status**: accepted (documented in the guide's limitations; give a step's keyed command a key no policy uses).
+

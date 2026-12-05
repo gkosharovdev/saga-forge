@@ -43,6 +43,7 @@ public final class InMemorySagaInfrastructure {
   private final FixtureStorage storage;
   private final FixtureContextStore contexts;
   private final ScheduledMessages scheduled;
+  private final KeyedMessageIds keyedIds;
   private final AggregateStore aggregates;
   private final FixtureCommandInterceptor interceptor;
   private final LoopBackTransport transport;
@@ -63,6 +64,8 @@ public final class InMemorySagaInfrastructure {
             builder.checkContextValues,
             sagaId -> storage.findById(sagaId).map(SagaInstance::sagaType).orElse("unknown"));
     this.scheduled = new ScheduledMessages();
+    this.keyedIds = new KeyedMessageIds();
+    this.logger = new FixtureLogger(System.getLogger(SagaRuntime.DEFAULT_LOGGER_NAME));
     this.aggregates =
         builder.aggregateTypes == null
             ? null
@@ -74,15 +77,17 @@ public final class InMemorySagaInfrastructure {
             builder.outboxCommandAttempts,
             builder.maxDeliveries,
             scheduled,
+            keyedIds,
+            logger,
             builder.metadataAccessor,
             interceptor);
-    this.logger = new FixtureLogger(System.getLogger(SagaRuntime.DEFAULT_LOGGER_NAME));
     List<Participant> participants = new ArrayList<>();
     participants.add(storage);
     if (aggregates != null) {
       participants.add(aggregates);
     }
     participants.add(scheduled);
+    participants.add(keyedIds);
     participants.add(interceptor);
     this.unitOfWorkParticipants = List.copyOf(participants);
     participants.add(contexts);

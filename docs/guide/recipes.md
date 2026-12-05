@@ -277,6 +277,8 @@ Notes:
   [Limitations](limitations.md)).
 - `SagaContext` writes are not rolled back between attempts (the counter above sees earlier attempts).
 - A redelivered event for a step that already completed is reported `DUPLICATE` and runs nothing.
+- A command sent from a policy outside any saga gets the same stable `commandId.value()` when it is sent with an
+  idempotency key (see [Commands from policies](policies.md)), so the handler keeps one idempotency path.
 
 ## 4. Outbox commands
 

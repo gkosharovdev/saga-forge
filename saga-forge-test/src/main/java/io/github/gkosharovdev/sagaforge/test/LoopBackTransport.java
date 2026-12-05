@@ -1,5 +1,6 @@
 package io.github.gkosharovdev.sagaforge.test;
 
+import io.github.gkosharovdev.sagaforge.core.command.CommandId;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaOutcome;
@@ -21,7 +22,9 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -44,6 +47,10 @@ import java.util.function.Supplier;
  *
  * <p>Outcome events ({@code specs/011-saga-outcome-events}) of committed batches are collected for
  * {@link EventResult#outcomeEvents()} instead of being queued: the runtime hands them to no saga.
+ *
+ * <p>A keyed outbox command or keyed scheduled command whose id the fixture stored before, since it
+ * was created or reset, is not stored again ({@code specs/021-sender-command-identity}): the repeat
+ * is logged as {@code saga.command.duplicate}, as the in-memory transport logs it.
  */
 final class LoopBackTransport implements EventDispatcher, Outbox {
 
@@ -53,9 +60,14 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
   private final int outboxCommandAttempts;
   private final int maxDeliveries;
   private final Deque<Object> queue = new ArrayDeque<>();
-  private final List<OutgoingMessages> staged = new ArrayList<>();
+
+  /** Each stored batch, by identity, with what is left of it once keyed repeats are dropped. */
+  private final Map<OutgoingMessages, OutgoingMessages> staged = new IdentityHashMap<>();
+
   private final List<SagaOutcome> outcomes = new ArrayList<>();
   private final ScheduledMessages scheduled;
+  private final KeyedMessageIds keyedIds;
+  private final System.Logger logger;
   private final MetadataAccessor metadataAccessor;
   private final FixtureCommandInterceptor interceptor;
   private final ThreadLocal<Boolean> draining = ThreadLocal.withInitial(() -> false);
@@ -66,6 +78,8 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
    *     least 1
    * @param maxDeliveries most deliveries of one drain; at least 1
    * @param scheduled where deadlines and scheduled commands wait until due (017)
+   * @param keyedIds the keyed message ids stored so far (021)
+   * @param logger where a keyed repeat is reported (021)
    * @param metadataAccessor captures the metadata of an event published outside any unit of work
    *     (019)
    * @param interceptor told when an outbox command is being delivered
@@ -74,11 +88,15 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
       int outboxCommandAttempts,
       int maxDeliveries,
       ScheduledMessages scheduled,
+      KeyedMessageIds keyedIds,
+      System.Logger logger,
       MetadataAccessor metadataAccessor,
       FixtureCommandInterceptor interceptor) {
     this.outboxCommandAttempts = outboxCommandAttempts;
     this.maxDeliveries = maxDeliveries;
     this.scheduled = scheduled;
+    this.keyedIds = keyedIds;
+    this.logger = logger;
     this.metadataAccessor = metadataAccessor;
     this.interceptor = interceptor;
   }
@@ -124,8 +142,59 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
 
   @Override
   public synchronized void store(OutgoingMessages batch) {
-    staged.add(batch);
-    scheduled.add(batch.scheduled(), batch.metadata());
+    OutgoingMessages kept = withoutKeyedRepeats(batch);
+    if (kept != null) {
+      staged.put(batch, kept);
+      scheduled.add(kept.scheduled(), kept.metadata());
+    }
+  }
+
+  /**
+   * @return {@code batch} without the keyed commands whose ids were stored before (021), or {@code
+   *     null} if nothing is left of it
+   */
+  private OutgoingMessages withoutKeyedRepeats(OutgoingMessages batch) {
+    List<OutgoingCommand> commands =
+        batch.commands().stream()
+            .filter(command -> isNew(command.commandId(), command.commandId().value(), batch))
+            .toList();
+    List<ScheduledMessage> scheduledMessages =
+        batch.scheduled().stream()
+            .filter(message -> isNew(message.commandId(), message.messageId(), batch))
+            .toList();
+    if (commands.size() == batch.commands().size()
+        && scheduledMessages.size() == batch.scheduled().size()) {
+      return batch;
+    }
+    if (commands.isEmpty()
+        && scheduledMessages.isEmpty()
+        && batch.events().isEmpty()
+        && batch.recordedEvents().isEmpty()) {
+      return null;
+    }
+    return new OutgoingMessages(
+        batch.unitOfWorkId(),
+        batch.sagaType(),
+        batch.sagaId(),
+        batch.events(),
+        commands,
+        batch.recordedEvents(),
+        scheduledMessages,
+        batch.metadata());
+  }
+
+  private boolean isNew(CommandId commandId, String messageId, OutgoingMessages batch) {
+    if (commandId == null || !commandId.keyed() || keyedIds.claim(messageId)) {
+      return true;
+    }
+    logger.log(
+        System.Logger.Level.INFO,
+        "saga.command.duplicate commandType="
+            + commandId.commandType()
+            + " commandId="
+            + messageId
+            + (batch.sagaId() == null ? "" : " sagaId=" + batch.sagaId()));
+    return false;
   }
 
   @Override
@@ -134,17 +203,23 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
   }
 
   @Override
+  public boolean reschedule(String messageId, Instant notBefore) {
+    return scheduled.reschedule(messageId, notBefore);
+  }
+
+  @Override
   public synchronized void committed(OutgoingMessages batch) {
-    if (staged.remove(batch)) {
-      for (Object event : batch.events()) {
+    OutgoingMessages kept = staged.remove(batch);
+    if (kept != null) {
+      for (Object event : kept.events()) {
         if (event instanceof SagaOutcome outcome) {
           outcomes.add(outcome);
         } else {
           // 014: delivered with the instance that recorded it, as the in-memory transport does.
-          queue.add(new EventDelivery(event, batch.sagaId(), batch.metadata()));
+          queue.add(new EventDelivery(event, kept.sagaId(), kept.metadata()));
         }
       }
-      batch.commands().forEach(command -> queue.add(new QueuedCommand(command, batch.metadata())));
+      kept.commands().forEach(command -> queue.add(new QueuedCommand(command, kept.metadata())));
     }
   }
 

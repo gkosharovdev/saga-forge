@@ -4,6 +4,7 @@ import io.github.gkosharovdev.sagaforge.core.annotation.CommandDelivery;
 import io.github.gkosharovdev.sagaforge.core.command.AggregateNotFoundException;
 import io.github.gkosharovdev.sagaforge.core.command.CommandGateway;
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
+import io.github.gkosharovdev.sagaforge.core.command.IdempotencyKey;
 import io.github.gkosharovdev.sagaforge.core.command.NoCommandHandlerException;
 import io.github.gkosharovdev.sagaforge.core.command.ScheduledCommandId;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
@@ -235,18 +236,40 @@ final class EngineCommandGateway implements CommandGateway {
 
   @Override
   public void send(Object command) {
+    send(command, (IdempotencyKey) null, false);
+  }
+
+  /**
+   * As {@link #send(Object)}, with the identity derived from {@code key} ({@code
+   * specs/021-sender-command-identity} contracts/gateway-and-identity.md): an outbox command is
+   * stored under the keyed value, a repeat in one unit of work is skipped.
+   */
+  @Override
+  public void send(Object command, IdempotencyKey key) {
+    send(command, key, true);
+  }
+
+  /** {@code keyed} tells a missing key (an error) from an unkeyed send. */
+  private void send(Object command, IdempotencyKey key, boolean keyed) {
     Optional<BoundUnitOfWork> bound = BoundUnitOfWork.current();
     if (bound.isPresent()) {
-      sendWithin(bound.get(), command);
+      sendWithin(bound.get(), command, key, keyed);
       return;
     }
     requireCommand(command);
-    standaloneUnitsOfWork.accept(metadataScopes.capture(), () -> send(command));
+    if (keyed) {
+      requireKey(key);
+    }
+    standaloneUnitsOfWork.accept(metadataScopes.capture(), () -> send(command, key, keyed));
   }
 
-  private void sendWithin(BoundUnitOfWork unitOfWork, Object command) {
+  private void sendWithin(
+      BoundUnitOfWork unitOfWork, Object command, IdempotencyKey key, boolean keyed) {
     try {
       requireCommand(command);
+      if (keyed) {
+        requireKey(key);
+      }
       CommandRoute route = routes.get(command.getClass());
       boolean logged = isOutbox(command);
       if (logged && route == null) {
@@ -260,8 +283,11 @@ final class EngineCommandGateway implements CommandGateway {
                 + "but the engine's Outbox does not support commands; use a transport whose outbox does, "
                 + "such as the in-memory transport");
       }
-      CommandId id = unitOfWork.nextCommandId(command.getClass());
-      if (unitOfWork.alreadyHandled(id)) {
+      CommandId id =
+          keyed
+              ? unitOfWork.nextKeyedCommandId(command.getClass(), key)
+              : unitOfWork.nextCommandId(command.getClass());
+      if (unitOfWork.alreadyHandled(id) || (keyed && !unitOfWork.claimKeyed(id.value()))) {
         diagnostics.commandSkipped(id);
         try (SagaInstrumentation.Traced span = commandSpan(command, id, "in_unit_of_work")) {
           span.set(SagaInstrumentation.COMMAND_RESULT, "skipped");
@@ -284,6 +310,12 @@ final class EngineCommandGateway implements CommandGateway {
     }
   }
 
+  private static void requireKey(IdempotencyKey key) {
+    if (key == null) {
+      throw new IllegalArgumentException("key must not be null");
+    }
+  }
+
   /**
    * Stores {@code command} with the current unit of work to be handled at {@code at} (017 FR-007,
    * contracts/outbox-and-gateway.md "CommandGateway"); outside one, in a unit of work of its own.
@@ -292,18 +324,35 @@ final class EngineCommandGateway implements CommandGateway {
    */
   @Override
   public ScheduledCommandId schedule(Object command, Instant at) {
+    return schedule(command, at, null, false);
+  }
+
+  /**
+   * As {@link #schedule(Object, Instant)}, with the message id and identity derived from {@code
+   * key} (021): a key still held by a retained message stores nothing and returns the same handle.
+   */
+  @Override
+  public ScheduledCommandId schedule(Object command, Instant at, IdempotencyKey key) {
+    return schedule(command, at, key, true);
+  }
+
+  private ScheduledCommandId schedule(
+      Object command, Instant at, IdempotencyKey key, boolean keyed) {
     if (at == null) {
       throw new IllegalArgumentException("at must not be null");
     }
     requireScheduling();
     Optional<BoundUnitOfWork> bound = BoundUnitOfWork.current();
     if (bound.isPresent()) {
-      return scheduleWithin(bound.get(), command, at);
+      return scheduleWithin(bound.get(), command, at, key, keyed);
     }
     requireCommand(command);
+    if (keyed) {
+      requireKey(key);
+    }
     AtomicReference<ScheduledCommandId> scheduled = new AtomicReference<>();
     standaloneUnitsOfWork.accept(
-        metadataScopes.capture(), () -> scheduled.set(schedule(command, at)));
+        metadataScopes.capture(), () -> scheduled.set(schedule(command, at, key, keyed)));
     return scheduled.get();
   }
 
@@ -327,6 +376,28 @@ final class EngineCommandGateway implements CommandGateway {
     return cancelled.get();
   }
 
+  /**
+   * Moves a scheduled command's due time: one scheduled in the current unit of work in its batch,
+   * an earlier one through {@code Outbox.reschedule} in the unit of work's transaction (021).
+   */
+  @Override
+  public boolean reschedule(ScheduledCommandId id, Instant at) {
+    if (id == null) {
+      throw new IllegalArgumentException("id must not be null");
+    }
+    if (at == null) {
+      throw new IllegalArgumentException("at must not be null");
+    }
+    requireScheduling();
+    Optional<BoundUnitOfWork> bound = BoundUnitOfWork.current();
+    if (bound.isPresent()) {
+      return bound.get().rescheduleScheduled(id.value(), at);
+    }
+    AtomicBoolean moved = new AtomicBoolean();
+    standaloneUnitsOfWork.accept(metadataScopes.capture(), () -> moved.set(reschedule(id, at)));
+    return moved.get();
+  }
+
   private void requireScheduling() {
     if (!outboxSchedules) {
       throw new UnsupportedOperationException(
@@ -337,9 +408,12 @@ final class EngineCommandGateway implements CommandGateway {
   }
 
   private ScheduledCommandId scheduleWithin(
-      BoundUnitOfWork unitOfWork, Object command, Instant at) {
+      BoundUnitOfWork unitOfWork, Object command, Instant at, IdempotencyKey key, boolean keyed) {
     try {
       requireCommand(command);
+      if (keyed) {
+        requireKey(key);
+      }
       if (!isOutbox(command)) {
         throw new IllegalArgumentException(
             "Command "
@@ -350,11 +424,21 @@ final class EngineCommandGateway implements CommandGateway {
       if (!routes.containsKey(command.getClass())) {
         throw new NoCommandHandlerException(command.getClass());
       }
-      CommandId id = unitOfWork.nextCommandId(command.getClass());
-      String messageId = unitOfWork.nextScheduledMessageId();
-      unitOfWork.recordScheduled(
-          new ScheduledMessage(messageId, MessageKind.COMMAND, command, id, at));
-      return new ScheduledCommandId(messageId);
+      if (!keyed) {
+        CommandId id = unitOfWork.nextCommandId(command.getClass());
+        String messageId = unitOfWork.nextScheduledMessageId();
+        unitOfWork.recordScheduled(
+            new ScheduledMessage(messageId, MessageKind.COMMAND, command, id, at));
+        return new ScheduledCommandId(messageId);
+      }
+      CommandId id = unitOfWork.nextKeyedCommandId(command.getClass(), key);
+      if (unitOfWork.claimKeyed(id.value())) {
+        unitOfWork.recordScheduled(
+            new ScheduledMessage(id.value(), MessageKind.COMMAND, command, id, at));
+      } else {
+        diagnostics.commandSkipped(id);
+      }
+      return new ScheduledCommandId(id.value());
     } catch (RuntimeException | Error failure) {
       transactions.current().ifPresent(LocalTransaction::setRollbackOnly);
       unitOfWork.failed(failure);
@@ -429,6 +513,7 @@ final class EngineCommandGateway implements CommandGateway {
         .set(SagaInstrumentation.COMMAND_TYPE, command.getClass().getName())
         .set(SagaInstrumentation.COMMAND_DELIVERY, delivery)
         .set(SagaInstrumentation.COMMAND_ID, id.value())
+        .set(SagaInstrumentation.COMMAND_KEYED, id.keyed() ? Boolean.TRUE : null)
         .set(SagaInstrumentation.STEP_NAME, id.sagaScoped() ? id.stepName() : null)
         .set(SagaInstrumentation.SAGA_ID, id.sagaScoped() ? id.sagaId() : null)
         .set(SagaInstrumentation.CONTENT, instrumentation.content(command));

@@ -16,6 +16,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -65,6 +66,52 @@ public final class ModulithMessageStore implements MessageStore {
 
   @Override
   public void append(LocalTransaction tx, List<NewMessage> entries) {
+    refuseScheduled(entries);
+    for (NewMessage entry : entries) {
+      TargetEventPublication publication =
+          registry.create(TargetEventPublication.of(envelopeOf(entry), TARGET, clock.instant()));
+      records.appendDeliveryRecord(tx, entry, publication.getIdentifier().toString());
+    }
+  }
+
+  /**
+   * Appends each entry whose id is not in the delivery records yet ({@code
+   * specs/021-sender-command-identity} research R11): the publication's identity is assigned when
+   * it is built, so the delivery record goes in first and the registry publication is created only
+   * for a record that was inserted. The registry therefore never holds a publication without a
+   * record.
+   */
+  @Override
+  public Set<String> appendIfAbsent(LocalTransaction tx, List<NewMessage> entries) {
+    refuseScheduled(entries);
+    Set<String> skipped = new LinkedHashSet<>();
+    for (NewMessage entry : entries) {
+      TargetEventPublication publication =
+          TargetEventPublication.of(envelopeOf(entry), TARGET, clock.instant());
+      if (records.appendDeliveryRecordIfAbsent(tx, entry, publication.getIdentifier().toString())) {
+        registry.create(publication);
+      } else {
+        skipped.add(entry.messageId());
+      }
+    }
+    return skipped;
+  }
+
+  /**
+   * Spring Modulith interop keeps no due times ({@code specs/017-saga-deadlines} D5), so nothing it
+   * stores can be rescheduled.
+   */
+  @Override
+  public boolean reschedule(LocalTransaction tx, String messageId, Instant notBefore, Instant at) {
+    throw new UnsupportedOperationException(
+        "Spring Modulith interop cannot reschedule message "
+            + messageId
+            + ": the event publication registry has no 'not before'."
+            + " Deadlines and scheduled commands need Saga Forge's own message log"
+            + " (saga-forge.transport.modulith-interop=false); see specs/017-saga-deadlines D5");
+  }
+
+  private static void refuseScheduled(List<NewMessage> entries) {
     entries.stream()
         .filter(NewMessage::isScheduled)
         .findFirst()
@@ -77,17 +124,14 @@ public final class ModulithMessageStore implements MessageStore {
                       + " Deadlines and scheduled commands need Saga Forge's own message log"
                       + " (saga-forge.transport.modulith-interop=false); see specs/017-saga-deadlines D5");
             });
-    for (NewMessage entry : entries) {
-      SagaForgeEnvelope envelope =
-          new SagaForgeEnvelope(
-              entry.messageId(),
-              entry.kind().name(),
-              entry.payloadType(),
-              String.valueOf(serializer.serialize(entry.payload())));
-      TargetEventPublication publication =
-          registry.create(TargetEventPublication.of(envelope, TARGET, clock.instant()));
-      records.appendDeliveryRecord(tx, entry, publication.getIdentifier().toString());
-    }
+  }
+
+  private SagaForgeEnvelope envelopeOf(NewMessage entry) {
+    return new SagaForgeEnvelope(
+        entry.messageId(),
+        entry.kind().name(),
+        entry.payloadType(),
+        String.valueOf(serializer.serialize(entry.payload())));
   }
 
   /** The leadership of the delivery records' store: one leader for both (013 research R10). */

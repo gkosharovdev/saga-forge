@@ -184,7 +184,7 @@ public final class Relay {
       DomainTypes domainTypes,
       MetadataAccessor metadataAccessor) {
     this.metadataAccessor = metadataAccessor;
-    this.appender = new LogAppender(domainTypes);
+    this.appender = new LogAppender(domainTypes, logger, instrumentation);
     this.messageStore = messageStore;
     this.transactions = transactions;
     this.settings = settings;
@@ -216,8 +216,10 @@ public final class Relay {
                 () ->
                     new IllegalStateException(
                         "the in-memory transport's outbox needs the unit of work's transaction to be active"));
-    messageStore.append(
-        tx, appender.entries(batch, clock.instant(), instrumentation.currentContext()));
+    appender.append(
+        messageStore,
+        tx,
+        appender.entries(batch, clock.instant(), instrumentation.currentContext()));
   }
 
   /** Whether the message store keeps due times and cancels ({@code specs/017-saga-deadlines}). */
@@ -240,6 +242,23 @@ public final class Relay {
                     new IllegalStateException(
                         "the in-memory transport's outbox cancels only inside the unit of work's transaction"));
     return messageStore.cancel(tx, messageIds, clock.instant());
+  }
+
+  /**
+   * Moves a scheduled message's due time in the unit of work's transaction ({@code
+   * Outbox.reschedule}, {@code specs/021-sender-command-identity}).
+   *
+   * @return whether the message was pending and is now due at {@code notBefore}
+   */
+  public boolean reschedule(String messageId, Instant notBefore) {
+    LocalTransaction tx =
+        transactions
+            .current()
+            .orElseThrow(
+                () ->
+                    new IllegalStateException(
+                        "the in-memory transport's outbox reschedules only inside the unit of work's transaction"));
+    return messageStore.reschedule(tx, messageId, notBefore, clock.instant());
   }
 
   /**
