@@ -1345,7 +1345,8 @@ void declined() {
             .expectStatus(SagaStatus.FAILED)
             .expectOutcomeEvent(SagaFailed.class, failed -> failed.failedStep().equals("handleOrderCreated")
                     && failed.causeType().equals(IllegalArgumentException.class.getName()));
-}```
+}
+```
 
 Source: `saga-forge-example-spring/src/test/java/io/github/gkosharovdev/sagaforge/example/spring/OrderSagaFixtureTest.java`.
 
