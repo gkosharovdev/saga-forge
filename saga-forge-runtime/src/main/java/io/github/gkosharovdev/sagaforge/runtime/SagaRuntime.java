@@ -4,6 +4,8 @@ import io.github.gkosharovdev.sagaforge.core.command.CommandGateway;
 import io.github.gkosharovdev.sagaforge.core.command.IdempotencyKey;
 import io.github.gkosharovdev.sagaforge.core.command.ScheduledCommandId;
 import io.github.gkosharovdev.sagaforge.core.event.EventPublisher;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifier;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.operations.InstanceCounts;
 import io.github.gkosharovdev.sagaforge.core.operations.OperatorRequest;
 import io.github.gkosharovdev.sagaforge.core.operations.RecoveryReport;
@@ -458,9 +460,11 @@ public final class SagaRuntime implements EventReceiver {
     private RetryPause retryPause = RetryPause.sleeping();
     private CommandInterceptor commandInterceptor;
     private MetadataAccessor metadataAccessor = MetadataAccessor.NONE;
+    private final List<FailureClassifier> failureClassifiers = new ArrayList<>();
     private OpenTelemetry openTelemetry = OpenTelemetry.noop();
     private SagaTelemetrySettings telemetry = SagaTelemetrySettings.defaults();
     private boolean outcomeEvents = true;
+    private boolean commandFailedEvents = true;
     private Function<String, Optional<String>> propertyResolver = key -> Optional.empty();
     private RecoverySettings recovery = RecoverySettings.defaults();
     private DomainTypes domainTypes = DomainTypes.builtIn();
@@ -644,6 +648,18 @@ public final class SagaRuntime implements EventReceiver {
     }
 
     /**
+     * Optional: whether the runtime announces an outbox command no saga sent that failed for good
+     * ({@code specs/022-outbox-failure-policy}). Default {@code true}: the unit of work that sets
+     * the command aside hands one {@code CommandFailed} to the outbox, in the same transaction.
+     * Pass {@code false} for an outbox or dispatcher that cannot carry events other than
+     * {@code @DomainEvent}s; the command is then only set aside.
+     */
+    public Builder commandFailedEvents(boolean commandFailedEvents) {
+      this.commandFailedEvents = commandFailedEvents;
+      return this;
+    }
+
+    /**
      * Optional: resolves the {@code key} of a deadline duration written as {@code "${key}"} or
      * {@code "${key:default}"} ({@code specs/017-saga-deadlines}). Asked once per key at {@link
      * SagaRuntime#start()}; an empty answer falls back to the default, and a key with neither fails
@@ -706,6 +722,31 @@ public final class SagaRuntime implements EventReceiver {
       return this;
     }
 
+    /**
+     * Optional, repeatable: classifies a failed attempt before the {@code TransientFailure}/{@code
+     * FinalFailure} markers and the step's {@code retryOn} types ({@code
+     * specs/022-outbox-failure-policy}); asked in call order, the first verdict wins. None by
+     * default, which classifies exactly as before.
+     *
+     * @throws IllegalArgumentException if {@code classifier} is {@code null}
+     */
+    public Builder failureClassifier(FailureClassifier classifier) {
+      failureClassifiers.add(requireNonNull(classifier, "failureClassifier"));
+      return this;
+    }
+
+    /**
+     * Optional: replaces every classifier given so far with {@code classifiers}, in their order.
+     *
+     * @throws IllegalArgumentException if {@code classifiers} is {@code null}
+     */
+    public Builder failureClassifiers(FailureClassifiers classifiers) {
+      requireNonNull(classifiers, "failureClassifiers");
+      failureClassifiers.clear();
+      failureClassifiers.addAll(classifiers.classifiers());
+      return this;
+    }
+
     /** Optional: where diagnostics go; default {@code System.getLogger(DEFAULT_LOGGER_NAME)}. */
     public Builder logger(System.Logger logger) {
       this.logger = requireNonNull(logger, "logger");
@@ -765,7 +806,9 @@ public final class SagaRuntime implements EventReceiver {
           propertyResolver,
           domainTypes,
           aggregateEventSources,
-          metadataAccessor);
+          metadataAccessor,
+          FailureClassifiers.of(failureClassifiers),
+          commandFailedEvents);
     }
 
     private static String randomId() {

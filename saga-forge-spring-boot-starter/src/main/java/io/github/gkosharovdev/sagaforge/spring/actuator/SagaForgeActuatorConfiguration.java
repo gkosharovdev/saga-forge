@@ -1,10 +1,14 @@
 package io.github.gkosharovdev.sagaforge.spring.actuator;
 
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.spi.AggregateEventSource;
 import io.github.gkosharovdev.sagaforge.core.spi.MetadataAccessor;
 import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
 import io.github.gkosharovdev.sagaforge.runtime.SagaRuntime;
+import io.github.gkosharovdev.sagaforge.spring.SagaForgeProperties;
+import io.github.gkosharovdev.sagaforge.spring.failure.CommandBudgets;
 import io.github.gkosharovdev.sagaforge.spring.metadata.SagaForgeMetadataConfiguration;
+import io.github.gkosharovdev.sagaforge.spring.runtime.SagaModelCollector;
 import io.github.gkosharovdev.sagaforge.spring.storage.SchemaInitializer;
 import io.github.gkosharovdev.sagaforge.spring.transport.InMemoryTransportConfiguration;
 import io.github.gkosharovdev.sagaforge.spring.transport.TransportProperties;
@@ -12,6 +16,7 @@ import io.github.gkosharovdev.sagaforge.transport.inmemory.InMemoryTransport;
 import io.github.gkosharovdev.sagaforge.transport.inmemory.LeadershipSettings;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -68,7 +73,37 @@ public class SagaForgeActuatorConfiguration {
         domainTypes.getIfAvailable(DomainTypes::builtIn),
         eventSources.orderedStream().toList(),
         () -> schema(beanFactory),
-        SagaForgeMetadataConfiguration.describe(metadataAccessor.getIfAvailable()));
+        SagaForgeMetadataConfiguration.describe(metadataAccessor.getIfAvailable()),
+        () -> failures(beanFactory, domainTypes.getIfAvailable(DomainTypes::builtIn)));
+  }
+
+  /** The {@code failures} object (022 S6), read on every request. */
+  private static Map<String, Object> failures(BeanFactory beanFactory, DomainTypes domainTypes) {
+    Map<String, Object> view = new LinkedHashMap<>();
+    FailureClassifiers classifiers =
+        beanFactory
+            .getBeanProvider(FailureClassifiers.class)
+            .getIfAvailable(FailureClassifiers::none);
+    view.put("classifiers", classifiers.classifiers().stream().map(Object::toString).toList());
+    TransportProperties transport =
+        beanFactory.getBeanProvider(TransportProperties.class).getIfAvailable();
+    SagaModelCollector collector =
+        beanFactory.getBeanProvider(SagaModelCollector.class).getIfAvailable();
+    view.put(
+        "commandBudgets",
+        transport == null || collector == null
+            ? Map.of()
+            : CommandBudgets.describe(
+                collector.collect(),
+                domainTypes,
+                transport.commandRetry(),
+                transport.getMaxAttempts()));
+    SagaForgeProperties properties =
+        beanFactory.getBeanProvider(SagaForgeProperties.class).getIfAvailable();
+    view.put(
+        "commandFailedEvents",
+        properties == null || properties.getCommandFailedEvents().isEnabled());
+    return view;
   }
 
   /**

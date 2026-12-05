@@ -3,6 +3,7 @@ package io.github.gkosharovdev.sagaforge.example;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTriggerKind;
+import io.github.gkosharovdev.sagaforge.core.failure.ExceptionTypeClassifier;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaCompensated;
@@ -106,6 +107,42 @@ class OrderProcessingSagaFixtureTest {
                 failed.failedStep().equals("handleOrderCreated")
                     && failed.classification() == FailureClassification.EXHAUSTED
                     && failed.attempts() == 3);
+  }
+
+  @Test
+  @DisplayName(
+      "declined payment: a classifier names the provider's refusal final; without it the failure"
+          + " is unclassified")
+  void declinedPaymentIsFinal() {
+    PaymentProvider provider = new PaymentProvider();
+    provider.decline();
+    SagaFixture fixture =
+        SagaFixture.of(OrderProcessingSaga.class)
+            .handlers(new PaymentService(provider))
+            .failureClassifier(
+                ExceptionTypeClassifier.builder().finalOn(PaymentDeclinedException.class).build())
+            .build();
+
+    fixture
+        .when(new OrderCreatedEvent("o-6", AMOUNT))
+        .expectStatus(SagaStatus.FAILED)
+        .expectOutcomeEvent(
+            SagaFailed.class,
+            failed ->
+                failed.classification() == FailureClassification.FINAL
+                    && failed.attempts() == 1
+                    && failed.causeType().equals(PaymentDeclinedException.class.getName()));
+
+    PaymentProvider unclassified = new PaymentProvider();
+    unclassified.decline();
+    SagaFixture.of(OrderProcessingSaga.class)
+        .handlers(new PaymentService(unclassified))
+        .build()
+        .when(new OrderCreatedEvent("o-7", AMOUNT))
+        .expectStatus(SagaStatus.FAILED)
+        .expectOutcomeEvent(
+            SagaFailed.class,
+            failed -> failed.classification() == FailureClassification.UNCLASSIFIED);
   }
 
   @Test

@@ -4,6 +4,8 @@ import static io.github.gkosharovdev.sagaforge.transport.inmemory.support.Transp
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import io.github.gkosharovdev.sagaforge.core.command.CommandFailed;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaCompensated;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaCompleted;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaFailed;
@@ -99,6 +101,12 @@ public abstract class TransportAcceptanceSuite {
     }
 
     PaymentService payments();
+
+    /**
+     * Sends {@code command} outside any saga, through the runtime's command gateway ({@code
+     * specs/022-outbox-failure-policy}).
+     */
+    void send(Object command);
 
     CardService cards();
 
@@ -255,6 +263,49 @@ public abstract class TransportAcceptanceSuite {
               assertThat(m.setAsideReason()).isEqualTo("FINAL_FAILURE");
               assertThat(m.attempts()).isEqualTo(1);
               assertThat(m.lastFailure().exceptionType()).isEqualTo(CardDeclined.class.getName());
+            });
+  }
+
+  @Test
+  @DisplayName(
+      "022: a command sent outside any saga that fails for good is announced once as CommandFailed,"
+          + " delivered and consumed")
+  void commandFailedAnnounced() {
+    setup.cards().decline();
+    setup.send(new ChargeCard("i-9"));
+
+    await(
+        () ->
+            !messagesOf(CommandFailed.class).isEmpty()
+                && messagesOf(CommandFailed.class).stream()
+                    .allMatch(m -> m.status() == MessageStatus.CONSUMED),
+        WAIT,
+        "the CommandFailed event to be delivered");
+    awaitQuiet();
+    assertThat(messagesOf(CommandFailed.class)).singleElement();
+    assertThat(
+            setup
+                .queries()
+                .find(
+                    MessageQuery.builder()
+                        .payloadType(CommandFailed.class.getName())
+                        .includePayload(true)
+                        .build()))
+        .singleElement()
+        .satisfies(
+            m -> {
+              CommandFailed failed = (CommandFailed) m.payload();
+              assertThat(failed.commandType()).isEqualTo(ChargeCard.class.getName());
+              assertThat(failed.classification()).isEqualTo(FailureClassification.FINAL);
+              assertThat(failed.causes().decidingType()).isEqualTo(CardDeclined.class.getName());
+              assertThat(failed.eventId()).isEqualTo(failed.commandId().value() + ":FAILED");
+            });
+    assertThat(messagesOf(ChargeCard.class))
+        .singleElement()
+        .satisfies(
+            m -> {
+              assertThat(m.status()).isEqualTo(MessageStatus.SET_ASIDE);
+              assertThat(m.setAsideReason()).isEqualTo("FINAL_FAILURE");
             });
   }
 

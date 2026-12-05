@@ -324,6 +324,31 @@
 - With 021 (sender-supplied command identity) the whole build, container suites included (`mvn -Pcontainer-tests verify`),
   passed on 2026-12-05 (2,594 tests, 0 failures; 8 skipped, as with 020); the release build `-P release` with Javadoc
   also passes.
+- Implemented and tested, including container suites, added by `specs/022-outbox-failure-policy` (closes G-ADOPT-08,
+  G-ADOPT-10 to G-ADOPT-13 and G-020-10; probes G-ADOPT-17): failure policy for outbox commands. Core gains
+  `core.failure.FailureClassifier` (`classify(Throwable)` → `Optional<FailureVerdict>`), `FailureClassifiers` (ordered
+  composition: an `Error` is `UNCLASSIFIED`, then classifiers first verdict wins, a throwing one skipped, then the
+  markers, then `retryOn`; `none()`, `of(...)`, `classify(failure, retryOn)` → `ClassifiedFailure`),
+  `ExceptionTypeClassifier` (outermost listed element wins, final over transient), `FailureVerdict`, `FailureCauses`
+  (types outermost first, at most 16, `decidingType`) beside `causeType` on `CommandFailure`, `CompensationTrigger`,
+  `OutcomeTrigger` and `SagaFailure`; `@Command.retry` (one `@RetryPolicy`, outbox only, rule R34);
+  `core.command.CommandFailed` (`eventId` `<commandId>:FAILED`). Properties 52 and 53. The runtime classifies steps
+  and compensations through one `FailureClassifiers` (`SagaRuntime.Builder.failureClassifier(s)`) and stores one
+  `CommandFailed` in the set-aside transaction for a non-saga command given up on (`commandFailedEvents`, default on);
+  the in-memory transport's relay applies per-type budgets (`CommandRetryBudgets`, `TransportSettings` command
+  settings) and the same classifiers. Postgres V7 `failure_causes` (`schema-upgrade-022.sql`). Starter:
+  `saga-forge.failures.final-types`/`transient-types`, `FailureClassifier` beans, `Resilience4jFailureClassifier`
+  (`saga-forge.failures.resilience4j.enabled`), `saga-forge.transport.commands[<type>].*` (checked against the model),
+  `saga-forge.command-failed-events.enabled`, the `failures` object in the `sagaforge` endpoint, startup refusal of a
+  JDK-proxied handler host, `ApplicationEventPublishingOutbox.wrap` keeping the dispatcher role. Fixture:
+  `Builder.failureClassifier(s)`/`commandFailedEvents`, declared budgets with clock-advanced waits,
+  `EventResult.commandFailures()`, `Then.expectCommandFailed`/`expectNoCommandFailed`; Spring test mode passes the
+  context's classifiers. Examples: the jMolecules example lists `PaymentDeclined` as final, the Spring example's
+  `SendReceiptCommand` has its own budget and `UndeliverableReceipts` listens for `CommandFailed`. Guide page
+  `docs/guide/failure-classification.md` and recipe 7 "Resilience4j inside a command handler".
+- With 022 (failure policy for outbox commands) the whole build, container suites included (`mvn -Pcontainer-tests
+  verify`), passed on 2026-12-05 (2,698 tests, 0 failures; 8 skipped, as with 021); the release build `-P release` with
+  Javadoc also passes.
 - Released to Maven Central (memory.md DEC-REL-01): Apache-2.0, `release` profile in the root POM, `release.yml`
   publishes on a `vX.Y.Z` tag. Published: core, runtime, test, transport-inmemory, storage-postgres, starter (plus the
   test jars of core, runtime and the transport). Keep the release build green: `mvn -P release -Dgpg.skip -DskipTests
@@ -564,6 +589,13 @@
   stored and shown unredacted (G-019-06); the relay duplicates the runtime's scope handling (G-019-07); the Spring
   example has no outbox command (G-019-08). MDC stays in the starter (Principle I); never add metadata to outcome events
   without revisiting D6.
+
+- Failure policy (022), see memory.md G-022-01 to G-022-08: hand-assembled hosts pass classifiers to the runtime and
+  the transport separately (G-022-01); `CommandFailed` carries no metadata (G-022-02); no adapter for Spring's own
+  `@Retryable`/`@ConcurrencyLimit` (G-022-03); an `Outbox` bean may also be only the `EventDispatcher` (G-022-04); a
+  budget's `retryOn` is annotation-only (G-022-05); the Kafka transport must reuse classifiers and budgets (G-022-06);
+  Resilience4j's Boot starter is untested on Boot 4.1 (G-022-07); the fixture applies only declared budgets
+  (G-022-08). Classify through `FailureClassifiers`, never `FailureClassification.of` alone, in new code.
 
 - Sender-supplied command identity (021), see memory.md G-021-01 to G-021-06: a dropped repeat's payload is not
   compared (G-021-01); an immediate keyed command is deduplicated only within one unit of work (G-021-02); a key is free

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureCauses;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
 import java.time.Instant;
 import java.util.List;
@@ -52,6 +53,27 @@ class RetryVocabularyTest {
       assertThat(failure.classifiedAs(FailureClassification.FINAL, 4))
           .extracting(SagaFailure::classification, SagaFailure::attempts)
           .containsExactly(FailureClassification.FINAL, 4);
+    }
+
+    @Test
+    @DisplayName("records the cause chain and keeps it when reclassified (022)")
+    void causes() {
+      IllegalStateException cause =
+          new IllegalStateException("w", new IllegalArgumentException("inner"));
+      FailureCauses chain = FailureCauses.of(cause, IllegalArgumentException.class);
+
+      SagaFailure failure = SagaFailure.of("s", cause, NOW, FailureClassification.FINAL, 1, chain);
+
+      assertThat(failure.causes()).isEqualTo(chain);
+      assertThat(failure.classifiedAs(FailureClassification.EXHAUSTED, 2).causes())
+          .isEqualTo(chain);
+      assertThat(SagaFailure.of("s", cause, NOW).causes().types()).hasSize(2);
+      assertThat(new SagaFailure("s", "t", null, NOW).causes())
+          .isEqualTo(FailureCauses.unknown("t"));
+      assertThatThrownBy(
+              () -> new SagaFailure("s", "other", null, NOW, FailureClassification.FINAL, 1, chain))
+          .isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("causeType");
     }
 
     @Test

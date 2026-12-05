@@ -162,8 +162,10 @@ class TestModeMisconfigurationTest {
     }
 
     /**
-     * A dispatcher only: the loop-back transport is an {@code Outbox} too, and the starter wraps
-     * every {@code Outbox} bean for application events, which would hide its dispatcher (G-020-10).
+     * A dispatcher only: the loop-back transport is an {@code Outbox} too, and returning it here
+     * would make a second {@code Outbox} bean beside {@link #ownOutbox}. (Since {@code
+     * specs/022-outbox-failure-policy} the starter's wrapper keeps a bean's dispatcher role, so one
+     * bean for both would work too; G-020-10 is closed.)
      */
     @Bean
     EventDispatcher ownDispatcher() {

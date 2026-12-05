@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.gkosharovdev.sagaforge.core.annotation.Command;
 import io.github.gkosharovdev.sagaforge.core.annotation.CommandHandler;
 import io.github.gkosharovdev.sagaforge.core.command.CommandGateway;
+import io.github.gkosharovdev.sagaforge.spring.SagaForgeConfigurationException;
 import io.github.gkosharovdev.sagaforge.spring.test.app.order.OrderTestApp;
 import io.github.gkosharovdev.sagaforge.spring.test.app.order.OrderTestApp.OrderService;
 import io.github.gkosharovdev.sagaforge.spring.test.app.order.OrderTestApp.Payments;
@@ -20,7 +21,6 @@ import org.aopalliance.intercept.MethodInterceptor;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.aop.framework.ProxyFactory;
-import org.springframework.beans.factory.BeanNotOfRequiredTypeException;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Bean;
@@ -37,10 +37,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  *   <li>A class (CGLIB) proxy: the advice runs once per handling, for an immediate and for an
  *       outbox command.
  *   <li>An {@code @Transactional} handler method joins the transaction the unit of work opened.
- *   <li>An interface (JDK) proxy: startup accepts it, and the first handling fails with Spring's
- *       {@code BeanNotOfRequiredTypeException}, which names the bean and the handler class, since
- *       the handler bean is looked up by its class (memory.md G-ADOPT-11). Production wiring looks
- *       handler beans up the same way.
+ *   <li>An interface (JDK) proxy: startup fails, naming the bean, the handler class and the fix
+ *       ({@code specs/022-outbox-failure-policy} S4; before 022 the first handling failed,
+ *       memory.md G-ADOPT-11).
  * </ul>
  */
 class TestModeHandlerProxyTest {
@@ -177,18 +176,16 @@ class TestModeHandlerProxyTest {
   }
 
   @Test
-  @DisplayName("an interface proxy starts, and its first handling fails naming the bean")
+  @DisplayName("an interface proxy fails startup naming the bean, the class and the fix (022 S4)")
   void interfaceProxy() {
     ADVICE.clear();
-    try (ConfigurableApplicationContext context =
-        TestApps.run(new Class<?>[] {OrderTestApp.class, InterfaceProxies.class})) {
-      CommandGateway commands = context.getBean(CommandGateway.class);
-
-      assertThatThrownBy(() -> commands.send(new Notify("x-3")))
-          .isInstanceOf(BeanNotOfRequiredTypeException.class)
-          .hasMessageContaining("'notifier'")
-          .hasMessageContaining(Notifier.class.getName());
-      assertThat(ADVICE).doesNotContainKey("notifier");
-    }
+    assertThatThrownBy(
+            () -> TestApps.run(new Class<?>[] {OrderTestApp.class, InterfaceProxies.class}))
+        .rootCause()
+        .isInstanceOf(SagaForgeConfigurationException.class)
+        .hasMessageContaining("Bean 'notifier'")
+        .hasMessageContaining(Notifier.class.getName())
+        .hasMessageContaining("interface-based proxy");
+    assertThat(ADVICE).doesNotContainKey("notifier");
   }
 }

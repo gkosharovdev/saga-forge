@@ -100,6 +100,20 @@ final class PostgresTransportHarness implements AutoCloseable {
     return this;
   }
 
+  /**
+   * Starts with the engine's command receiver wrapped by {@code decorate} (022 fault injection).
+   */
+  PostgresTransportHarness start(
+      java.util.function.UnaryOperator<io.github.gkosharovdev.sagaforge.core.spi.CommandReceiver>
+          decorate) {
+    transport.start(receiver, decorate.apply(engine.commandReceiver()));
+    return this;
+  }
+
+  SagaRuntime engine() {
+    return engine;
+  }
+
   PostgresTransportHarness restart(Duration grace) {
     transport.stop(grace);
     assemble();

@@ -7,6 +7,8 @@ io.github.gkosharovdev.sagaforge.spring.transport.InMemoryTransportConfiguration
 io.github.gkosharovdev.sagaforge.spring.events.ApplicationEventsConfiguration
 io.github.gkosharovdev.sagaforge.spring.host.SpringHostConfiguration
 io.github.gkosharovdev.sagaforge.spring.runtime.SagaForgeDomainTypesConfiguration
+io.github.gkosharovdev.sagaforge.spring.failure.Resilience4jFailureConfiguration
+io.github.gkosharovdev.sagaforge.spring.failure.SagaForgeFailureConfiguration
 io.github.gkosharovdev.sagaforge.spring.runtime.SagaRuntimeConfiguration
 io.github.gkosharovdev.sagaforge.spring.actuator.SagaForgeActuatorConfiguration
 io.github.gkosharovdev.sagaforge.spring.actuator.SagasEndpointConfiguration

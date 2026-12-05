@@ -183,6 +183,7 @@ public final class Diagnostics {
             .with("step", failure.stepName())
             .with("classification", failure.classification())
             .with("attempts", failure.attempts())
+            .with("decidedBy", failure.causes().decidingType())
             .with("cause", describe(failure))
             .toString());
     if (failure.classification() == FailureClassification.EXHAUSTED) {
@@ -252,6 +253,24 @@ public final class Diagnostics {
   }
 
   /**
+   * {@code saga.command.failed}: an outbox command no saga sent failed for good and was set aside
+   * (022 contracts/command-failed-event.md F2); no payload, no failure message.
+   */
+  void commandFailed(Correlation about, CommandFailure report) {
+    logger.log(
+        Level.WARNING,
+        Line.of("saga.command.failed")
+            .saga(about)
+            .with("commandType", report.commandType())
+            .with("commandId", report.commandId().value())
+            .with("keyed", report.commandId().keyed() ? "true" : null)
+            .with("classification", report.classification())
+            .with("decidedBy", report.causes().decidingType())
+            .with("attempts", report.attempts())
+            .toString());
+  }
+
+  /**
    * {@code saga.command.skipped}: a command whose handling already committed was not handled again
    * (FR-004).
    */
@@ -315,6 +334,9 @@ public final class Diagnostics {
             .with("step", trigger.stepName())
             .with("eventType", trigger.eventType())
             .with("deadline", trigger.deadlineName())
+            .with(
+                "decidedBy",
+                trigger.failure() == null ? null : trigger.failure().causes().decidingType())
             .with("cause", trigger.failure() == null ? null : describe(trigger.failure()))
             .toString());
   }

@@ -1,9 +1,12 @@
 package io.github.gkosharovdev.sagaforge.spring.transport;
 
 import io.github.gkosharovdev.sagaforge.spring.SagaForgeConfigurationException;
+import io.github.gkosharovdev.sagaforge.transport.inmemory.CommandRetrySettings;
 import io.github.gkosharovdev.sagaforge.transport.inmemory.LeadershipSettings;
 import io.github.gkosharovdev.sagaforge.transport.inmemory.TransportSettings;
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
@@ -30,6 +33,13 @@ public class TransportProperties {
   private boolean modulithInterop = true;
 
   /**
+   * Retry budgets of single outbox command types, keyed by the command's fully qualified class
+   * name; an unset value falls back to the command's @Command(retry) budget, then to the global
+   * settings above.
+   */
+  private Map<String, CommandRetryProperties> commands = new LinkedHashMap<>();
+
+  /**
    * @return the settings these properties describe
    */
   public TransportSettings toSettings() {
@@ -43,7 +53,87 @@ public class TransportProperties {
         leaseBatchSize,
         retention,
         retentionSweepInterval,
-        leadership.toSettings());
+        leadership.toSettings(),
+        commandRetry());
+  }
+
+  /**
+   * @return the per-command budgets as transport settings, by command class name
+   */
+  public Map<String, CommandRetrySettings> commandRetry() {
+    Map<String, CommandRetrySettings> settings = new LinkedHashMap<>();
+    commands.forEach(
+        (type, budget) -> {
+          try {
+            settings.put(type, budget.toSettings());
+          } catch (IllegalArgumentException invalid) {
+            throw new SagaForgeConfigurationException(
+                "saga-forge.transport.commands[" + type + "] is invalid: " + invalid.getMessage(),
+                "Set max-attempts to at least 1, initial-backoff and max-backoff to durations of"
+                    + " zero or more and multiplier to at least 1.0, or remove the entry.");
+          }
+        });
+    return settings;
+  }
+
+  public Map<String, CommandRetryProperties> getCommands() {
+    return commands;
+  }
+
+  public void setCommands(Map<String, CommandRetryProperties> commands) {
+    this.commands = commands;
+  }
+
+  /** {@code saga-forge.transport.commands[<class>].*}: one outbox command type's retry budget. */
+  public static class CommandRetryProperties {
+
+    /** Attempts before the command is given up on, the first included. */
+    private Integer maxAttempts;
+
+    /** Wait before the second attempt. */
+    private Duration initialBackoff;
+
+    /** Factor each later wait grows by. */
+    private Double multiplier;
+
+    /** Longest wait between attempts; zero means the initial backoff. */
+    private Duration maxBackoff;
+
+    CommandRetrySettings toSettings() {
+      return new CommandRetrySettings(maxAttempts, initialBackoff, multiplier, maxBackoff);
+    }
+
+    public Integer getMaxAttempts() {
+      return maxAttempts;
+    }
+
+    public void setMaxAttempts(Integer maxAttempts) {
+      this.maxAttempts = maxAttempts;
+    }
+
+    public Duration getInitialBackoff() {
+      return initialBackoff;
+    }
+
+    public void setInitialBackoff(Duration initialBackoff) {
+      this.initialBackoff = initialBackoff;
+    }
+
+    public Double getMultiplier() {
+      return multiplier;
+    }
+
+    public void setMultiplier(Double multiplier) {
+      this.multiplier = multiplier;
+    }
+
+    public Duration getMaxBackoff() {
+      return maxBackoff;
+    }
+
+    public void setMaxBackoff(Duration maxBackoff) {
+      this.maxBackoff = maxBackoff;
+    }
   }
 
   public int getWorkers() {

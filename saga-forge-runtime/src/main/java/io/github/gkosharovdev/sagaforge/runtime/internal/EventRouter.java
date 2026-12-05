@@ -1,5 +1,6 @@
 package io.github.gkosharovdev.sagaforge.runtime.internal;
 
+import io.github.gkosharovdev.sagaforge.core.command.CommandFailed;
 import io.github.gkosharovdev.sagaforge.core.deadline.DeadlineReached;
 import io.github.gkosharovdev.sagaforge.core.lifecycle.DuplicateSagaInstanceException;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
@@ -28,8 +29,8 @@ import java.util.function.Supplier;
  * The {@code EventReceiver.receive} algorithm (contracts/event-receiver.md, FR-001 to FR-006).
  *
  * <ol>
- *   <li><b>Outcome events</b> (011 FR-017): a {@code SagaOutcome} gets a report with no results; no
- *       saga reacts.
+ *   <li><b>Outcome events</b> (011 FR-017) and {@code CommandFailed} (022): a {@code SagaOutcome}
+ *       or {@code CommandFailed} gets a report with no results; no saga reacts.
  *   <li><b>Deadlines</b> (017): a {@code DeadlineReached} goes to {@link DeadlineDelivery}.
  *   <li><b>Validate first</b> (FR-006): a {@code null} or non-{@code @DomainEvent} event, or a
  *       missing or empty association value for any reacting step of any saga type, is an {@link
@@ -127,8 +128,8 @@ final class EventRouter {
     }
     Object event = delivery.event();
     Optional<String> source = Optional.ofNullable(delivery.sourceSagaId());
-    if (event instanceof SagaOutcome) {
-      // 011 FR-017: outcome events are framework events; no saga reacts to one, and it is no error.
+    if (event instanceof SagaOutcome || event instanceof CommandFailed) {
+      // 011 FR-017, 022 F3: framework events; no saga reacts to one, and it is no error.
       return new HandlingReport(event, List.of());
     }
     if (event instanceof DeadlineReached reached) {

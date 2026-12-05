@@ -1,6 +1,9 @@
 package io.github.gkosharovdev.sagaforge.test;
 
 import io.github.gkosharovdev.sagaforge.core.annotation.Saga;
+import io.github.gkosharovdev.sagaforge.core.command.CommandFailed;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifier;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.operations.SagaOperations;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaOutcome;
@@ -389,6 +392,7 @@ public final class SagaFixture {
     int loggedMark = logger.logged().size();
     contexts.takeRejections();
     transport.takeOutcomes();
+    transport.takeCommandFailures();
 
     Recording recording = new Recording();
     transport.record(recording);
@@ -399,6 +403,7 @@ public final class SagaFixture {
       transport.record(null);
     }
     List<SagaOutcome> outcomeEvents = transport.takeOutcomes();
+    List<CommandFailed> commandFailures = transport.takeCommandFailures();
     List<HandlingReport> reports = new ArrayList<>();
     if (own != null) {
       reports.add(own);
@@ -433,7 +438,8 @@ public final class SagaFixture {
             recording.commandFailures(),
             logged.subList(Math.min(loggedMark, logged.size()), logged.size()),
             outcomeEvents,
-            recording.setAside());
+            recording.setAside(),
+            commandFailures);
     List<UnsupportedContextValueException> rejected = contexts.takeRejections();
     if (!rejected.isEmpty()) {
       throw Messages.unsupportedContextValue(this, result, rejected.get(0));
@@ -534,6 +540,9 @@ public final class SagaFixture {
     private OpenTelemetry openTelemetry = OpenTelemetry.noop();
     private SagaTelemetrySettings telemetry = SagaTelemetrySettings.defaults();
     private boolean outcomeEvents = true;
+    private boolean commandFailedEvents = true;
+    private final List<FailureClassifier> failureClassifierList = new ArrayList<>();
+    private FailureClassifiers failureClassifiers;
     private int outboxCommandAttempts = 1;
     private RecoverySettings recovery = RecoverySettings.defaults();
     private DomainTypes domainTypes = DomainTypes.builtIn();
@@ -702,6 +711,51 @@ public final class SagaFixture {
     }
 
     /**
+     * Whether a non-saga outbox command given up on is announced as a {@code CommandFailed} event
+     * ({@code specs/022-outbox-failure-policy}); default {@code true}, as in {@code
+     * SagaRuntime.Builder.commandFailedEvents}.
+     */
+    public Builder commandFailedEvents(boolean enabled) {
+      this.commandFailedEvents = enabled;
+      return this;
+    }
+
+    /**
+     * Optional, repeatable: a classifier consulted, in registration order, before the failure
+     * markers, for steps and outbox commands alike ({@code specs/022-outbox-failure-policy}), as
+     * {@code SagaRuntime.Builder.failureClassifier}.
+     *
+     * @throws IllegalArgumentException if {@code classifier} is {@code null}, or {@link
+     *     #failureClassifiers} was set
+     */
+    public Builder failureClassifier(FailureClassifier classifier) {
+      requireNonNull(classifier, "classifier");
+      if (failureClassifiers != null) {
+        throw new IllegalArgumentException(
+            "failureClassifiers(...) was set; add the classifier to that composition instead");
+      }
+      failureClassifierList.add(classifier);
+      return this;
+    }
+
+    /**
+     * Optional: the whole composition of classifiers, for example the application's own bean;
+     * replaces {@link #failureClassifier} registrations.
+     *
+     * @throws IllegalArgumentException if {@code classifiers} is {@code null}, or {@link
+     *     #failureClassifier} was called
+     */
+    public Builder failureClassifiers(FailureClassifiers classifiers) {
+      requireNonNull(classifiers, "classifiers");
+      if (!failureClassifierList.isEmpty()) {
+        throw new IllegalArgumentException(
+            "failureClassifier(...) was called; pass one composition or single classifiers");
+      }
+      this.failureClassifiers = classifiers;
+      return this;
+    }
+
+    /**
      * How many times a failing outbox command is delivered before the fixture gives up on it and
      * reports it to the saga that sent it as {@code EXHAUSTED}; default 1. A failure marked {@code
      * FinalFailure} is given up on after one attempt whatever this is ({@code
@@ -807,6 +861,10 @@ public final class SagaFixture {
               .outboxCommandAttempts(outboxCommandAttempts)
               .metadataAccessor(metadataAccessor)
               .aggregates(aggregateTypes, domainTypes)
+              .failureClassifiers(
+                  failureClassifiers != null
+                      ? failureClassifiers
+                      : FailureClassifiers.of(failureClassifierList))
               .commandHandling(rules, handledTypes)
               .build();
       FixtureTransactions transactions =
@@ -831,6 +889,7 @@ public final class SagaFixture {
           .openTelemetry(openTelemetry)
           .telemetry(telemetry)
           .outcomeEvents(outcomeEvents)
+          .commandFailedEvents(commandFailedEvents)
           .recovery(recovery.withEnabled(false))
           .propertyResolver(key -> Optional.ofNullable(properties.get(key)))
           .metadataAccessor(metadataAccessor);

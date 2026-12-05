@@ -33,6 +33,10 @@ startup error → fix: https://github.com/gkosharovdev/saga-forge/blob/master/do
   of the instance committed; otherwise the saga ends `FAILED`.
 - An `@Command(delivery = OUTBOX)` command that fails for good (`FinalFailure`, or the transport's `max-attempts` used
   up) makes the saga that sent it compensate (trigger kind `COMMAND_FAILED`); its step is not rolled back.
+- Exceptions the application cannot mark are classified by type: `saga-forge.failures.final-types` /
+  `transient-types` or a `FailureClassifier` bean, consulted before the markers. An outbox command type may carry its
+  own budget, `@Command(delivery = OUTBOX, retry = @RetryPolicy(...))`. An outbox command sent outside any saga that
+  fails for good publishes `CommandFailed`; listen for it rather than polling set-aside messages.
 - A saga that ends records `SagaCompleted`, `SagaFailed` or `SagaCompensated` (`core.outcome`); listen with
   `@TransactionalEventListener` or `@ApplicationModuleListener`, deduplicate on `eventId()`. No saga step can take one.
   A failed compensation ends `COMPENSATION_FAILED`.

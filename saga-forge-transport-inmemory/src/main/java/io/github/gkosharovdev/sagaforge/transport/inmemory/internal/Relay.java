@@ -1,6 +1,10 @@
 package io.github.gkosharovdev.sagaforge.transport.inmemory.internal;
 
+import io.github.gkosharovdev.sagaforge.core.failure.ClassificationSource;
+import io.github.gkosharovdev.sagaforge.core.failure.ClassifiedFailure;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureCauses;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandFailure;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandReceiver;
@@ -90,9 +94,11 @@ public final class Relay {
 
   private final MetadataAccessor metadataAccessor;
   private final LogAppender appender;
+  private final CommandRetryBudgets budgets;
   private final MessageStore messageStore;
   private final TransactionBoundary transactions;
   private final TransportSettings settings;
+  private final FailureClassifiers failureClassifiers;
   private final Clock clock;
   private final Logger logger;
   private final Executor hostExecutor;
@@ -183,8 +189,39 @@ public final class Relay {
       Supplier<ScheduledExecutorService> leaderScheduling,
       DomainTypes domainTypes,
       MetadataAccessor metadataAccessor) {
+    this(
+        messageStore,
+        transactions,
+        settings,
+        clock,
+        logger,
+        hostExecutor,
+        instrumentation,
+        leaderScheduling,
+        domainTypes,
+        metadataAccessor,
+        FailureClassifiers.none());
+  }
+
+  /**
+   * @param failureClassifiers classify a failed command before the markers (022)
+   */
+  public Relay(
+      MessageStore messageStore,
+      TransactionBoundary transactions,
+      TransportSettings settings,
+      Clock clock,
+      Logger logger,
+      Executor hostExecutor,
+      TransportInstrumentation instrumentation,
+      Supplier<ScheduledExecutorService> leaderScheduling,
+      DomainTypes domainTypes,
+      MetadataAccessor metadataAccessor,
+      FailureClassifiers failureClassifiers) {
+    this.failureClassifiers = failureClassifiers;
     this.metadataAccessor = metadataAccessor;
     this.appender = new LogAppender(domainTypes, logger, instrumentation);
+    this.budgets = new CommandRetryBudgets(settings, domainTypes);
     this.messageStore = messageStore;
     this.transactions = transactions;
     this.settings = settings;
@@ -448,7 +485,14 @@ public final class Relay {
       String reason = "UNREADABLE: " + unreadable.getMessage();
       StoredMessage message = unreadable.leased();
       if (reportable(message)) {
-        report(message, unreadable, FailureClassification.FINAL, reason, null);
+        report(
+            message,
+            unreadable,
+            FailureClassification.FINAL,
+            ClassificationSource.NONE,
+            FailureCauses.of(unreadable, null),
+            reason,
+            null);
       } else {
         setAside(message, unreadable, reason);
       }
@@ -601,16 +645,17 @@ public final class Relay {
 
   /**
    * A failed command (contracts/relay-classification.md): a {@code FINAL} failure, or any failure
-   * at {@code maxAttempts}, is given up on, reported if the command is saga-scoped and set aside;
+   * at its budget's {@code maxAttempts}, is given up on, reported to the receiver and set aside;
    * any other failure is retried after the back-off.
    */
   private void commandFailed(
       StoredMessage message, Throwable failure, TransportInstrumentation.Delivery span) {
-    FailureClassification classification = FailureClassification.of(failure);
-    span.classified(classification);
-    boolean isFinal = classification == FailureClassification.FINAL;
-    if (!isFinal && message.attempts() < settings.maxAttempts()) {
-      retryLater(message, failure);
+    CommandRetryBudgets.Budget budget = budgets.budgetFor(message.payloadType());
+    ClassifiedFailure classified = failureClassifiers.classify(failure, budget.retryOn());
+    span.classified(classified);
+    boolean isFinal = classified.classification() == FailureClassification.FINAL;
+    if (!isFinal && message.attempts() < budget.maxAttempts()) {
+      retryLater(message, failure, budget.waitAfter(message.attempts()));
       return;
     }
     String reason = isFinal ? FINAL_FAILURE : MAX_ATTEMPTS;
@@ -619,25 +664,25 @@ public final class Relay {
           message,
           failure,
           isFinal ? FailureClassification.FINAL : FailureClassification.EXHAUSTED,
+          classified.source(),
+          classified.causes(),
           reason,
           span);
     } else {
-      setAside(message, failure, reason);
+      setAside(message, failure, reason, classifiedKeys(classified.source(), classified.causes()));
     }
   }
 
-  /** A command a saga sent, with a receiver to report it to. */
+  /**
+   * A command with a receiver to report it to: since 022 every command, saga-scoped or not (F1).
+   */
   private boolean reportable(StoredMessage message) {
-    return message.kind() == MessageKind.COMMAND
-        && commands != null
-        && message.commandId() != null
-        && message.commandId().sagaScoped();
+    return message.kind() == MessageKind.COMMAND && commands != null && message.commandId() != null;
   }
 
   /**
-   * Reports a saga-scoped command that failed for good and sets it aside inside the reaction's
-   * transaction (C3). If the report throws, the attempt counts as failed and the message is
-   * redelivered (C4).
+   * Reports a command that failed for good and sets it aside inside the reaction's transaction
+   * (C3). If the report throws, the attempt counts as failed and the message is redelivered (C4).
    *
    * @param span the delivery span, {@code null} for an unreadable message, which has none
    */
@@ -645,12 +690,18 @@ public final class Relay {
       StoredMessage message,
       Throwable failure,
       FailureClassification classification,
+      ClassificationSource source,
+      FailureCauses causes,
       String reason,
       TransportInstrumentation.Delivery span) {
     DeliveryFailure recorded = DeliveryFailure.of(failure, clock.instant());
     CommandFailure report =
         new CommandFailure(
-            message.commandId(), classification, failure.getClass().getName(), message.attempts());
+            message.commandId(),
+            classification,
+            failure.getClass().getName(),
+            message.attempts(),
+            causes);
     try {
       commands.receiveFailure(
           report,
@@ -658,23 +709,24 @@ public final class Relay {
     } catch (LeaseLostException lost) {
       logger.log(Level.WARNING, () -> "saga.transport.leaseLost message=" + message.messageId());
       return;
+    } catch (UnsupportedOperationException unsupported) {
+      if (message.commandId().sagaScoped()) {
+        logReportFailed(message, unsupported);
+        retryLater(message, failure);
+        return;
+      }
+      // A receiver written before 022 does not take non-saga reports: set aside as before.
+      setAside(message, failure, reason, classifiedKeys(source, causes));
+      return;
     } catch (RuntimeException | Error reportFailure) {
-      logger.log(
-          Level.WARNING,
-          "saga.transport.reportFailed message="
-              + message.messageId()
-              + " type="
-              + message.payloadType()
-              + " attempts="
-              + message.attempts(),
-          reportFailure);
+      logReportFailed(message, reportFailure);
       retryLater(message, failure);
       return;
     }
     if (span != null) {
-      span.reported(classification);
+      span.reported(classification, source);
     } else {
-      instrumentation.commandReported(classification);
+      instrumentation.commandReported(classification, source);
     }
     logger.log(
         Level.WARNING,
@@ -688,16 +740,35 @@ public final class Relay {
                 + " reason="
                 + reason
                 + " reported="
-                + classification,
+                + classification
+                + classifiedKeys(source, causes),
         failure);
+  }
+
+  private void logReportFailed(StoredMessage message, Throwable reportFailure) {
+    logger.log(
+        Level.WARNING,
+        "saga.transport.reportFailed message="
+            + message.messageId()
+            + " type="
+            + message.payloadType()
+            + " attempts="
+            + message.attempts(),
+        reportFailure);
   }
 
   /** Records the failed attempt and makes the message due again after the back-off. */
   private void retryLater(StoredMessage message, Throwable failure) {
+    retryLater(
+        message,
+        failure,
+        Backoff.after(message.attempts(), settings.initialBackoff(), settings.maxBackoff()));
+  }
+
+  /** Records the failed attempt and makes the message due again after {@code wait}. */
+  private void retryLater(StoredMessage message, Throwable failure, Duration wait) {
     Instant now = clock.instant();
     DeliveryFailure recorded = DeliveryFailure.of(failure, now);
-    Duration wait =
-        Backoff.after(message.attempts(), settings.initialBackoff(), settings.maxBackoff());
     try {
       messageStore.recordFailure(consumerId, message.messageId(), recorded, now.plus(wait));
       logger.log(
@@ -718,6 +789,17 @@ public final class Relay {
   }
 
   private void setAside(StoredMessage message, Throwable failure, String reason) {
+    setAside(message, failure, reason, "");
+  }
+
+  /** {@code " source=<source> decidedBy=<type>"}, the decider left out when none decided. */
+  private static String classifiedKeys(ClassificationSource source, FailureCauses causes) {
+    return " source="
+        + source
+        + (causes.decidingType() != null ? " decidedBy=" + causes.decidingType() : "");
+  }
+
+  private void setAside(StoredMessage message, Throwable failure, String reason, String keys) {
     try {
       messageStore.setAside(
           consumerId, message.messageId(), DeliveryFailure.of(failure, clock.instant()), reason);
@@ -731,7 +813,8 @@ public final class Relay {
                   + " attempts="
                   + message.attempts()
                   + " reason="
-                  + reason,
+                  + reason
+                  + keys,
           failure);
     } catch (RuntimeException writeFailure) {
       logger.log(

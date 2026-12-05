@@ -1,5 +1,6 @@
 package io.github.gkosharovdev.sagaforge.core.spi;
 
+import io.github.gkosharovdev.sagaforge.core.failure.FailureCauses;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
 import java.time.Instant;
 
@@ -8,7 +9,9 @@ import java.time.Instant;
  * of a failed attempt the engine retried.
  *
  * <p>The canonical constructor throws {@link IllegalArgumentException} if {@code stepName}, {@code
- * causeType}, {@code failedAt} or {@code classification} is {@code null}, or {@code attempts < 1}.
+ * causeType}, {@code failedAt} or {@code classification} is {@code null}, {@code attempts < 1}, or
+ * {@code causes} does not start with {@code causeType}. A {@code null} {@code causes} is {@link
+ * FailureCauses#unknown(String) unknown(causeType)}.
  *
  * @param stepName the step that failed; non-null
  * @param causeType fully qualified class name of the failure; non-null
@@ -17,6 +20,8 @@ import java.time.Instant;
  * @param classification how the engine classified the failure; non-null ({@code
  *     specs/005-step-retry} FR-008)
  * @param attempts the number of the attempt that failed, counting the first as 1; at least 1
+ * @param causes the failure's cause chain and the type that decided its classification ({@code
+ *     specs/022-outbox-failure-policy})
  */
 public record SagaFailure(
     String stepName,
@@ -24,7 +29,8 @@ public record SagaFailure(
     String message,
     Instant failedAt,
     FailureClassification classification,
-    int attempts) {
+    int attempts,
+    FailureCauses causes) {
 
   public SagaFailure {
     if (stepName == null) {
@@ -42,6 +48,30 @@ public record SagaFailure(
     if (attempts < 1) {
       throw new IllegalArgumentException("attempts must be at least 1, but is " + attempts);
     }
+    if (causes == null) {
+      causes = FailureCauses.unknown(causeType);
+    } else if (!causes.outermost().equals(causeType)) {
+      throw new IllegalArgumentException(
+          "causes must start with causeType "
+              + causeType
+              + ", but start with "
+              + causes.outermost());
+    }
+  }
+
+  /**
+   * A failure without the cause chain, as before {@code specs/022-outbox-failure-policy}.
+   *
+   * @throws IllegalArgumentException as the canonical constructor
+   */
+  public SagaFailure(
+      String stepName,
+      String causeType,
+      String message,
+      Instant failedAt,
+      FailureClassification classification,
+      int attempts) {
+    this(stepName, causeType, message, failedAt, classification, attempts, null);
   }
 
   /**
@@ -93,8 +123,41 @@ public record SagaFailure(
     if (cause == null) {
       throw new IllegalArgumentException("cause must not be null");
     }
+    return of(stepName, cause, at, classification, attempts, FailureCauses.of(cause, null));
+  }
+
+  /**
+   * Creates a failure record from a thrown cause and its classified cause chain ({@code
+   * specs/022-outbox-failure-policy}).
+   *
+   * @param stepName the step that failed; non-null
+   * @param cause the failure; non-null; its class name and message are recorded
+   * @param at when the failure was recorded; non-null
+   * @param classification how the failure was classified; non-null
+   * @param attempts the number of the attempt that failed; at least 1
+   * @param causes the cause chain of {@code cause}; non-null
+   * @return the failure record
+   * @throws IllegalArgumentException if any reference argument is {@code null}, {@code attempts <
+   *     1}, or {@code causes} does not start with {@code cause}'s class
+   */
+  public static SagaFailure of(
+      String stepName,
+      Throwable cause,
+      Instant at,
+      FailureClassification classification,
+      int attempts,
+      FailureCauses causes) {
+    if (cause == null || causes == null) {
+      throw new IllegalArgumentException("cause and causes must not be null");
+    }
     return new SagaFailure(
-        stepName, cause.getClass().getName(), cause.getMessage(), at, classification, attempts);
+        stepName,
+        cause.getClass().getName(),
+        cause.getMessage(),
+        at,
+        classification,
+        attempts,
+        causes);
   }
 
   /**
@@ -103,6 +166,7 @@ public record SagaFailure(
    * @return this failure with another classification and attempt number
    */
   public SagaFailure classifiedAs(FailureClassification newClassification, int newAttempts) {
-    return new SagaFailure(stepName, causeType, message, failedAt, newClassification, newAttempts);
+    return new SagaFailure(
+        stepName, causeType, message, failedAt, newClassification, newAttempts, causes);
   }
 }

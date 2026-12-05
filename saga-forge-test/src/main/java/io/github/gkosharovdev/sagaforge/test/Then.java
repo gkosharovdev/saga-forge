@@ -1,5 +1,6 @@
 package io.github.gkosharovdev.sagaforge.test;
 
+import io.github.gkosharovdev.sagaforge.core.command.CommandFailed;
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTrigger;
 import io.github.gkosharovdev.sagaforge.core.deadline.DeadlineReached;
 import io.github.gkosharovdev.sagaforge.core.deadline.OpenDeadline;
@@ -465,6 +466,86 @@ public final class Then {
               actual.stream().map(CommandSetAside::describe).toList()));
     }
     return this;
+  }
+
+  // --- CommandFailed (022)
+  // ---------------------------------------------------------------------------------------------
+
+  /**
+   * A {@code CommandFailed} event was committed for an outbox command of {@code commandType} sent
+   * outside any saga ({@code specs/022-outbox-failure-policy}).
+   *
+   * @throws IllegalArgumentException if {@code commandType} is {@code null}
+   */
+  public Then expectCommandFailed(Class<?> commandType) {
+    if (commandType == null) {
+      throw new IllegalArgumentException("commandType must not be null");
+    }
+    return expectCommandFailed(commandType, null);
+  }
+
+  /**
+   * A {@code CommandFailed} event was committed for an outbox command of {@code commandType} sent
+   * outside any saga, given up on with {@code classification} ({@code
+   * specs/022-outbox-failure-policy}).
+   *
+   * @param classification {@code FINAL} or {@code EXHAUSTED}
+   * @throws IllegalArgumentException if an argument is {@code null}, or {@code classification} is
+   *     neither {@code FINAL} nor {@code EXHAUSTED}
+   */
+  public Then expectCommandFailed(Class<?> commandType, FailureClassification classification) {
+    if (commandType == null) {
+      throw new IllegalArgumentException("commandType must not be null");
+    }
+    if (classification != null
+        && classification != FailureClassification.FINAL
+        && classification != FailureClassification.EXHAUSTED) {
+      throw new IllegalArgumentException(
+          "a command is given up on as FINAL or EXHAUSTED, not " + classification);
+    }
+    List<CommandFailed> actual = result.commandFailures();
+    boolean found =
+        actual.stream()
+            .anyMatch(
+                failed ->
+                    failed.commandType().equals(commandType.getName())
+                        && (classification == null || failed.classification() == classification));
+    if (!found) {
+      throw fail(
+          Messages.expectedActual(
+              "expected CommandFailed",
+              commandType.getSimpleName()
+                  + (classification == null ? "" : " (" + classification + ")"),
+              "committed",
+              actual.stream().map(Then::describe).toList()));
+    }
+    return this;
+  }
+
+  /** No {@code CommandFailed} event was committed ({@code specs/022-outbox-failure-policy}). */
+  public Then expectNoCommandFailed() {
+    List<CommandFailed> actual = result.commandFailures();
+    if (!actual.isEmpty()) {
+      throw fail(
+          Messages.expectedActual(
+              "expected CommandFailed",
+              "[]",
+              "committed",
+              actual.stream().map(Then::describe).toList()));
+    }
+    return this;
+  }
+
+  private static String describe(CommandFailed failed) {
+    return failed.commandType()
+        + " ("
+        + failed.classification()
+        + ", "
+        + failed.attempts()
+        + (failed.attempts() == 1 ? " attempt" : " attempts")
+        + ", decided by "
+        + failed.causes().decidingType()
+        + ")";
   }
 
   // --- operations (015)

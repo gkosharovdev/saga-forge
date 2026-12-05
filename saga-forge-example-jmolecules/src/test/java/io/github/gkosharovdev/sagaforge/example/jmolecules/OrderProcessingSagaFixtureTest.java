@@ -3,6 +3,8 @@ package io.github.gkosharovdev.sagaforge.example.jmolecules;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import io.github.gkosharovdev.sagaforge.core.event.DomainEvents;
+import io.github.gkosharovdev.sagaforge.core.failure.ExceptionTypeClassifier;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaStatus;
 import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
@@ -11,12 +13,14 @@ import io.github.gkosharovdev.sagaforge.example.jmolecules.application.OrderProc
 import io.github.gkosharovdev.sagaforge.example.jmolecules.domain.Order;
 import io.github.gkosharovdev.sagaforge.example.jmolecules.domain.OrderCreated;
 import io.github.gkosharovdev.sagaforge.example.jmolecules.domain.OrderId;
+import io.github.gkosharovdev.sagaforge.example.jmolecules.domain.PaymentDeclined;
 import io.github.gkosharovdev.sagaforge.example.jmolecules.domain.Payments;
 import io.github.gkosharovdev.sagaforge.example.jmolecules.domain.ProcessPayment;
 import io.github.gkosharovdev.sagaforge.example.jmolecules.domain.RefundPayment;
 import io.github.gkosharovdev.sagaforge.example.jmolecules.domain.ReserveStock;
 import io.github.gkosharovdev.sagaforge.jmolecules.JMoleculesDomainTypeResolver;
 import io.github.gkosharovdev.sagaforge.test.SagaFixture;
+import io.github.gkosharovdev.sagaforge.test.Then;
 import java.math.BigDecimal;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
@@ -38,6 +42,8 @@ class OrderProcessingSagaFixtureTest {
   private SagaFixture fixture() {
     return SagaFixture.of(OrderProcessingSaga.class, Order.class)
         .domainTypes(DomainTypes.of(new JMoleculesDomainTypeResolver()))
+        // As saga-forge.failures.final-types does in the application.
+        .failureClassifier(ExceptionTypeClassifier.builder().finalOn(PaymentDeclined.class).build())
         .handlers(payments)
         .aggregateEventSource(new OrderEventSource())
         .build();
@@ -81,13 +87,22 @@ class OrderProcessingSagaFixtureTest {
   }
 
   @Test
-  @DisplayName("a declined charge fails the saga before anything committed")
+  @DisplayName("a declined charge is final: one attempt, the saga fails before anything committed")
   void declined() {
     SagaFixture fixture = fixture();
     fixture.givenAggregates(Order.place(ORDER, true));
 
-    fixture.when(new OrderCreated(ORDER, BigDecimal.ZERO)).expectStatus(SagaStatus.FAILED);
+    Then then =
+        fixture
+            .when(new OrderCreated(ORDER, BigDecimal.ZERO))
+            .expectStatus(SagaStatus.FAILED)
+            .expectFailure(PaymentDeclined.class, FailureClassification.FINAL);
     assertThat(payments.charges()).isEmpty();
+    assertThat(then.result().allAttempts())
+        .filteredOn(command -> command.command() instanceof ProcessPayment)
+        .hasSize(1);
+    assertThat(then.result().instances().get(0).failure().orElseThrow().causes().decidingType())
+        .isEqualTo(PaymentDeclined.class.getName());
   }
 
   @Test

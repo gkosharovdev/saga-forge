@@ -1,5 +1,7 @@
 package io.github.gkosharovdev.sagaforge.transport.inmemory;
 
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifier;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandReceiver;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDispatcher;
 import io.github.gkosharovdev.sagaforge.core.spi.EventReceiver;
@@ -18,6 +20,8 @@ import io.opentelemetry.api.OpenTelemetry;
 import java.lang.System.Logger;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 
@@ -78,7 +82,8 @@ public final class InMemoryTransport {
             instrumentation,
             LeaderElector.backgroundScheduling(),
             builder.domainTypes,
-            builder.metadataAccessor);
+            builder.metadataAccessor,
+            FailureClassifiers.of(builder.failureClassifiers));
     this.dispatcher = new TransportDispatcher(relay);
     this.outbox = new TransportOutbox(relay);
     this.queries = new MessageStoreQueries(builder.messageStore, relay, builder.clock);
@@ -271,6 +276,7 @@ public final class InMemoryTransport {
     private SagaTelemetrySettings telemetry = SagaTelemetrySettings.defaults();
     private DomainTypes domainTypes = DomainTypes.builtIn();
     private MetadataAccessor metadataAccessor = MetadataAccessor.NONE;
+    private final List<FailureClassifier> failureClassifiers = new ArrayList<>();
 
     private Builder() {}
 
@@ -356,6 +362,25 @@ public final class InMemoryTransport {
      */
     public Builder metadataAccessor(MetadataAccessor value) {
       this.metadataAccessor = requireNonNull(value, "metadataAccessor");
+      return this;
+    }
+
+    /**
+     * Optional, repeatable: classifies a failed outbox command before the {@code
+     * TransientFailure}/{@code FinalFailure} markers ({@code specs/022-outbox-failure-policy});
+     * asked in call order, the first verdict wins. Pass the runtime's classifiers, so a step and a
+     * command classify one failure alike. None by default.
+     */
+    public Builder failureClassifier(FailureClassifier value) {
+      failureClassifiers.add(requireNonNull(value, "failureClassifier"));
+      return this;
+    }
+
+    /** Optional: replaces every classifier given so far with {@code value}, in its order. */
+    public Builder failureClassifiers(FailureClassifiers value) {
+      requireNonNull(value, "failureClassifiers");
+      failureClassifiers.clear();
+      failureClassifiers.addAll(value.classifiers());
       return this;
     }
 

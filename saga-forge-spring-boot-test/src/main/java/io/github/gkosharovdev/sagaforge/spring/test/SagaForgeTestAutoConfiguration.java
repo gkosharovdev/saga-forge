@@ -1,11 +1,13 @@
 package io.github.gkosharovdev.sagaforge.spring.test;
 
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDispatcher;
 import io.github.gkosharovdev.sagaforge.core.spi.MetadataAccessor;
 import io.github.gkosharovdev.sagaforge.core.spi.Outbox;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaContextStore;
 import io.github.gkosharovdev.sagaforge.core.spi.StorageProvider;
 import io.github.gkosharovdev.sagaforge.core.spi.TransactionBoundary;
+import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
 import io.github.gkosharovdev.sagaforge.runtime.SagaRuntime;
 import io.github.gkosharovdev.sagaforge.spring.events.ApplicationEventsConfiguration;
 import io.github.gkosharovdev.sagaforge.spring.host.SpringHostConfiguration;
@@ -85,7 +87,10 @@ public class SagaForgeTestAutoConfiguration {
 
   @Bean
   InMemorySagaInfrastructure sagaForgeTestInfrastructure(
-      Environment environment, ObjectProvider<MetadataAccessor> metadataAccessor) {
+      Environment environment,
+      ObjectProvider<MetadataAccessor> metadataAccessor,
+      ObjectProvider<FailureClassifiers> failureClassifiers,
+      ObjectProvider<DomainTypes> domainTypes) {
     int attempts =
         Binder.get(environment)
             .bind("saga-forge.transport", TransportProperties.class)
@@ -95,6 +100,10 @@ public class SagaForgeTestAutoConfiguration {
         .checkContextValues(true)
         .outboxCommandAttempts(attempts)
         .metadataAccessor(metadataAccessor.getIfAvailable(() -> MetadataAccessor.NONE))
+        // 022: the application's composition, so a test classifies as production; the runtime
+        // customizer hands the same instance to the runtime.
+        .failureClassifiers(failureClassifiers.getIfAvailable(FailureClassifiers::none))
+        .domainTypes(domainTypes.getIfAvailable(DomainTypes::builtIn))
         .build();
   }
 

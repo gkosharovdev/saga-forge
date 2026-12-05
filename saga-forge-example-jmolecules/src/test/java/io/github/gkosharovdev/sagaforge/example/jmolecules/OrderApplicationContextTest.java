@@ -2,6 +2,7 @@ package io.github.gkosharovdev.sagaforge.example.jmolecules;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaStatus;
 import io.github.gkosharovdev.sagaforge.example.jmolecules.application.JMoleculesOrderApplication;
 import io.github.gkosharovdev.sagaforge.example.jmolecules.application.OrderPlacement;
@@ -108,6 +109,17 @@ class OrderApplicationContextTest {
 
     assertThat(sagas.instance(OrderProcessingSaga.class, "jm-3").status())
         .isEqualTo(SagaStatus.FAILED);
+    // saga-forge.failures.final-types makes the domain's plain exception final (022).
+    assertThat(sagas.instance(OrderProcessingSaga.class, "jm-3").failure().orElseThrow())
+        .satisfies(
+            failure -> {
+              assertThat(failure.classification()).isEqualTo(FailureClassification.FINAL);
+              assertThat(failure.causes().decidingType())
+                  .isEqualTo(
+                      io.github.gkosharovdev.sagaforge.example.jmolecules.domain.PaymentDeclined
+                          .class
+                          .getName());
+            });
     assertThat(order("jm-3").status()).isEqualTo(Order.Status.PLACED);
   }
 }

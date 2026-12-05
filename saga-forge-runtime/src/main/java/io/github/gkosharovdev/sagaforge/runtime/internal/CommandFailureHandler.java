@@ -1,5 +1,6 @@
 package io.github.gkosharovdev.sagaforge.runtime.internal;
 
+import io.github.gkosharovdev.sagaforge.core.command.CommandFailed;
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTrigger;
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTriggerKind;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
@@ -34,6 +35,8 @@ import java.util.stream.Collectors;
  *   <li>Resolve the {@link Sender}: a step → {@link StartCompensation} with a {@code
  *       COMMAND_FAILED} trigger, then {@link CompensationRun}; a compensation → {@link
  *       RecordCompensationCommandFailure}; neither → ignored, {@code unknown-sender}.
+ *   <li>No saga sent the command (022): {@link ReportCommandFailure} sets it aside and announces a
+ *       {@code CommandFailed}, without an instance lock.
  *   <li>An ignored report still runs the set-aside callback, in a standalone {@link HandleCommand},
  *       and logs {@code saga.command.failure.ignored}.
  *   <li>After releasing the lock, run the {@code AFTER_COMMIT} outbox steps of every committed unit
@@ -134,6 +137,9 @@ final class CommandFailureHandler {
   }
 
   private Reaction react(CommandFailure report, Consumer<LocalTransaction> setAside) {
+    if (!report.sagaScoped()) {
+      return new Reaction(null, reportUnscoped(report, setAside));
+    }
     Optional<SagaModel> found =
         with.settings()
             .storage()
@@ -219,6 +225,33 @@ final class CommandFailureHandler {
       case UnitOfWork.Conflicted<SagaFailure, String> conflicted -> throw conflicted.conflict();
     }
   }
+
+  /**
+   * No saga sent the command (022 F2): set it aside and announce a {@code CommandFailed} in one
+   * standalone unit of work, then hand the batch on after the commit.
+   */
+  private String reportUnscoped(CommandFailure report, Consumer<LocalTransaction> setAside) {
+    EngineSettings settings = with.settings();
+    UnitOfWork unitOfWork =
+        UnitOfWork.standalone(settings, with.diagnostics(), SagaMetadata.empty());
+    switch (unitOfWork.run(new ReportCommandFailure(report, setAside))) {
+      case UnitOfWork.Committed<Optional<CommandFailed>, Void> committed -> {
+        with.diagnostics().commandFailed(unitOfWork.correlation(), report);
+        committed.release();
+        return committed.value().isPresent() ? REPORTED : SET_ASIDE;
+      }
+      case UnitOfWork.Failed<Optional<CommandFailed>, Void> failed ->
+          throw UnitOfWork.propagate(failed.cause());
+      case UnitOfWork.Conflicted<Optional<CommandFailed>, Void> conflicted ->
+          throw conflicted.conflict();
+      case UnitOfWork.Skipped<Optional<CommandFailed>, Void> skipped ->
+          throw new IllegalStateException(
+              "A standalone unit of work admits no instance: " + skipped.reason());
+    }
+  }
+
+  private static final String REPORTED = "COMMAND_FAILED";
+  private static final String SET_ASIDE = "SET_ASIDE";
 
   /**
    * The instance cannot react: only set the message aside, in a transaction of its own, and say

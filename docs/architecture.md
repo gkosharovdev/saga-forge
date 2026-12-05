@@ -34,6 +34,7 @@ reasoning behind the boundaries between modules. See the root [README.md](../REA
 | Saga operations (`SagaRuntime.operations()`: instance queries, `resumeCompensation`/`compensate`/`markResolved` with `OperatorRequest`, `recover()`; recovery sweeps with `RecoverySettings`/`AbandonedStartPolicy`; stranded-start adoption; `SagaResolution`, `compensationRound`; the starter's `sagas` Actuator endpoint) | Implemented in core, the runtime, Postgres, the starter and the fixture, tested, including container suites ([015](../specs/015-saga-operations/spec.md)); no retry of a failed step (G-015-01) |
 | Process metadata ([019](../specs/019-process-metadata/spec.md)): `core.metadata.SagaMetadata` (bounded string map), SPI `MetadataAccessor` (`capture`/`restore` with a `Scope`), `EventDelivery` and `EventReceiver.receive(EventDelivery)`, `CommandInvocation.metadata()`; metadata on `SagaInstance`, `SagaLifecycleEntry`, `OutgoingMessages`, `OutboxCommand` and stored messages; a `SagaMetadata` saga field and handler parameter (rules R32, R33, Property 50); Postgres V6; starter `saga-forge.metadata.mdc-keys` (SLF4J MDC); fixture `when(event, metadata)`/`expectMetadata` | Implemented in core, the runtime, the in-memory transport, Postgres, the starter and the fixture, tested, including container suites; not on outcome events (by decision); no query by a metadata value (G-019-02) |
 | Sender-supplied command identity ([021](../specs/021-sender-command-identity/spec.md)): `IdempotencyKey`, `CommandId.keyed`/`inStep`, `ScheduledCommandId.of`, `CommandGateway.send(command, key)`/`schedule(command, at, key)`/`reschedule`, `Outbox.reschedule`, `MessageStore.appendIfAbsent`/`reschedule`, diagnostic `saga.command.duplicate` and counter `saga_forge.command.duplicates`, Property 51 | Implemented in core, the runtime, the in-memory transport, Postgres (no schema change), Modulith interop (keyed sends; no reschedule), the starter, the fixture and the Spring test mode, tested, including container suites; a key is free again after the retention sweep (G-021-03) |
+| Failure classification ([022](../specs/022-outbox-failure-policy/spec.md)): `FailureClassifier`/`FailureClassifiers`/`ExceptionTypeClassifier`/`FailureVerdict`/`FailureCauses` in `core.failure`, `@Command(retry = ...)` (rule R34), `CommandFailed` (Property 53), cause chains on failures and triggers (Postgres V7), starter `saga-forge.failures.*`, `saga-forge.transport.commands[...]`, `saga-forge.command-failed-events.enabled` and the Resilience4j adapter | Implemented in core, the runtime, the in-memory transport, Postgres, the starter, the fixture and the Spring test mode, tested, including container suites; budgets' property override not applied by the fixture (G-022-08) |
 | Versioned schema migrations ([018](../specs/018-versioned-schema-migrations/spec.md)): Flyway migrations V1 to V5 at `classpath:io/github/gkosharovdev/sagaforge/storage/postgres/migration` under their own history table `saga_forge_schema_history`; `PostgresSchemaValidator` (check by meaning against per-version catalog snapshots, version detection for a database without history); starter `initialize-schema=migrate`/`validate` | Implemented in the Postgres module (no Flyway dependency) and the starter (Flyway optional), tested, including container suites; Flyway only, no Liquibase (G-018-01) |
 
 ## Module responsibilities
@@ -568,6 +569,39 @@ before a saga instance exists, and a redelivered start event after a saga ended,
 
 Known limitations: no long or scheduled backoff (G-005-01); a waiting retry blocks the caller and holds the instance
 (G-005-02); a retry of a start unit of work does not resume after a crash (G-005-06).
+
+### Failure classification
+
+**Implemented** by [022](../specs/022-outbox-failure-policy/spec.md), closing G-ADOPT-08 and G-ADOPT-10 to G-ADOPT-13:
+
+- **One composition.** `core.failure.FailureClassifiers` classifies every failure once, for steps, compensations and
+  the outbox relay alike: an `Error` is `UNCLASSIFIED`; then the `FailureClassifier`s in order, first verdict wins (a
+  throwing classifier is skipped and reported); then the `TransientFailure`/`FinalFailure` markers; then the
+  sender's `retryOn`; otherwise `UNCLASSIFIED` (Property 52). With no classifiers the result is the marker walk of 005
+  and 012. A hand-assembled host passes the same classifiers to `SagaRuntime.Builder` and `InMemoryTransport.Builder`
+  (G-022-01); the starter composes one from `saga-forge.failures.final-types`/`transient-types`
+  (`ExceptionTypeClassifier`), the `FailureClassifier` beans in `@Order` and, with Resilience4j on the class path, an
+  adapter that names its rejections (`CallNotPermittedException`, `BulkheadFullException`) transient. Classifiers
+  exist so a domain that cannot implement Saga Forge's markers, such as a jMolecules-only one, can still say "do not
+  retry".
+- **What is recorded.** `CommandFailure`, `CompensationTrigger`, `OutcomeTrigger` and `SagaFailure` keep `causeType` and
+  gain `FailureCauses`: the chain's types from the outermost (at most 16) and the deciding type; never a message.
+  Postgres stores it in `failure_causes` (V7).
+- **Budgets.** An outbox command type may declare its own durable retry budget, `@Command(delivery = OUTBOX, retry =
+  @RetryPolicy(...))` (rule R34), overridable per type by `saga-forge.transport.commands[<type>]`; otherwise the
+  transport's global settings apply. The relay stores each wait as the message's next due time, so a budget holds no
+  thread and no instance.
+- **`CommandFailed`.** When the relay gives up on an outbox command no saga sent, the runtime stores one
+  `core.command.CommandFailed` event in the transaction that sets the command aside, delivered through the outbox like
+  outcome events and to no saga (Property 53). A saga-sent command keeps 012's reaction (compensation) and produces
+  none. The event carries the command id (keyed under 021), type, classification, causes and attempts; no payload or
+  metadata (G-022-02).
+- **Handlers under advice.** Resilience4j's annotations run on a class-proxied `@CommandHandler` bean; startup refuses
+  an interface-based proxy of a handler host, whose handler methods could never be called. An outbox handler's
+  transaction holds a pooled connection during a remote call; Postgres opens no transaction until the first statement
+  (measured, research R11), and a lazily connecting `DataSource` holds no connection at all.
+
+Known limitations: G-022-01 to G-022-08 in `.specify/memory/memory.md`.
 
 ### Transaction boundary relative to the triggering dispatch
 

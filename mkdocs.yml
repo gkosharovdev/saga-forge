@@ -35,6 +35,7 @@ nav:
   - Model reference: model-reference.md
   - Validation rules: validation-rules.md
   - Recipes: recipes.md
+  - Failure classification: failure-classification.md
   - Deadlines: deadlines.md
   - Commands from policies: policies.md
   - Vocabularies: vocabularies.md

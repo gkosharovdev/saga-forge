@@ -12,6 +12,7 @@ import io.github.gkosharovdev.sagaforge.transport.inmemory.InMemoryTransport;
 import java.lang.System.Logger.Level;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
@@ -61,12 +62,14 @@ public class ApplicationEventsConfiguration {
 
     @Bean
     static BeanPostProcessor sagaForgeApplicationEventPublishingOutbox(
-        ObjectProvider<ApplicationEventPublisher> publisher) {
+        ObjectProvider<ApplicationEventPublisher> publisher,
+        ConfigurableListableBeanFactory beanFactory) {
       return new BeanPostProcessor() {
         @Override
         public Object postProcessAfterInitialization(Object bean, String beanName) {
           if (bean instanceof Outbox outbox
-              && !(bean instanceof ApplicationEventPublishingOutbox)) {
+              && !(bean instanceof ApplicationEventPublishingOutbox)
+              && !(bean instanceof ApplicationEventPublishingOutbox.DispatchingOutbox)) {
             if (outbox.timing() != Outbox.Timing.IN_TRANSACTION) {
               System.getLogger("io.github.gkosharovdev.sagaforge.spring")
                   .log(
@@ -80,11 +83,31 @@ public class ApplicationEventsConfiguration {
                           + " published as application events");
               return bean;
             }
-            return new ApplicationEventPublishingOutbox(outbox, publisher.getObject());
+            return ApplicationEventPublishingOutbox.wrap(
+                outbox,
+                publisher.getObject(),
+                beanName,
+                registeredType(beanFactory, beanName, bean));
           }
           return bean;
         }
       };
+    }
+
+    /**
+     * The type {@code beanName} is declared with: a {@code @Bean} method's return type, a
+     * component's class; the object's class when the definition does not say.
+     */
+    private static Class<?> registeredType(
+        ConfigurableListableBeanFactory beanFactory, String beanName, Object bean) {
+      if (beanFactory.containsBeanDefinition(beanName)) {
+        Class<?> declared =
+            beanFactory.getMergedBeanDefinition(beanName).getResolvableType().resolve();
+        if (declared != null && declared.isInstance(bean)) {
+          return declared;
+        }
+      }
+      return bean.getClass();
     }
 
     /**

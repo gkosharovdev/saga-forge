@@ -14,6 +14,15 @@ final class AttachedRuntime {
 
   static SagaRuntime start(
       InMemorySagaInfrastructure infrastructure, Object handlerHost, Class<?>... model) {
+    return start(infrastructure, builder -> {}, handlerHost, model);
+  }
+
+  /** As {@link #start}, then {@code settings} adjusts the builder after {@code customize}. */
+  static SagaRuntime start(
+      InMemorySagaInfrastructure infrastructure,
+      java.util.function.Consumer<SagaRuntime.Builder> settings,
+      Object handlerHost,
+      Class<?>... model) {
     FixtureObjects objects =
         new FixtureObjects(Map.of(), Map.of(handlerHost.getClass(), handlerHost));
     SagaRuntime.Builder builder =
@@ -29,6 +38,7 @@ final class AttachedRuntime {
             .sagaObjects(objects)
             .clock(infrastructure.clock());
     infrastructure.customize(builder);
+    settings.accept(builder);
     SagaRuntime runtime = builder.build();
     runtime.start();
     return runtime;

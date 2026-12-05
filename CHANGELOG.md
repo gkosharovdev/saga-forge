@@ -20,6 +20,40 @@ All notable changes to Saga Forge. Versions follow the `vX.Y.Z` release tags.
   the Spring Modulith interop store (which still refuses due times, so no reschedule). The test fixture and the Spring
   context test mode keep a key used until `reset()`.
 - Telemetry: span attribute `saga_forge.command.keyed`.
+- **Failure classification without marker interfaces** (`specs/022-outbox-failure-policy`). `core.failure.FailureClassifier`
+  and `FailureClassifiers` decide `FINAL` or `TRANSIENT` before the `TransientFailure`/`FinalFailure` markers, for
+  steps and outbox commands alike; `ExceptionTypeClassifier` names exception types final or transient. Builders:
+  `SagaRuntime.Builder.failureClassifier(s)`, `InMemoryTransport.Builder.failureClassifier(s)`,
+  `SagaFixture.Builder.failureClassifier(s)`. Starter: `saga-forge.failures.final-types`/`transient-types`,
+  `FailureClassifier` beans in `@Order`, and, with Resilience4j on the class path, an adapter that names an open
+  breaker or a full bulkhead transient (`saga-forge.failures.resilience4j.enabled`). A jMolecules-only domain no longer
+  needs a wrapping exception to stop a retry. See the new guide page "Failure classification".
+- **Per-command retry budgets**: `@Command(delivery = OUTBOX, retry = @RetryPolicy(...))` (scanner rule R34) and
+  `saga-forge.transport.commands[<type>].max-attempts`/`initial-backoff`/`multiplier`/`max-backoff`; the transport's
+  global settings stay the default.
+- **Cause chains on failures**: `FailureCauses` (exception types outermost first, at most 16, and the deciding type)
+  beside `causeType` on `CommandFailure`, `CompensationTrigger`, `OutcomeTrigger` and `SagaFailure`. Postgres stores
+  it in `failure_causes`: **schema version V7** (`V7__failure_causes`, `schema-upgrade-022.sql`); `initialize-schema=migrate`
+  applies it.
+- **`CommandFailed`** (`core.command`): when the outbox gives up on a command no saga sent, one `CommandFailed` event
+  (command id, keyed under 021, type, classification, causes, attempts) is stored with the set-aside and delivered to
+  the application's listeners, to no saga. `saga-forge.command-failed-events.enabled` /
+  `SagaRuntime.Builder.commandFailedEvents`; fixture `EventResult.commandFailures()`, `Then.expectCommandFailed`/
+  `expectNoCommandFailed`.
+- Guide recipe "Resilience4j inside a command handler", including what an outbox handler's transaction holds during a
+  remote call (measured: a pooled connection, no open database transaction; none with `LazyConnectionDataSourceProxy`).
+- The `sagaforge` Actuator endpoint shows a `failures` object (classifiers, command budgets, `CommandFailed` switch).
+- Diagnostics and telemetry name the classification's source and deciding type.
+
+### Changed
+
+- **Non-saga outbox commands that fail for good now publish `CommandFailed`** (before: set aside silently). Turn it off
+  with `saga-forge.command-failed-events.enabled=false`.
+- **A `@CommandHandler` bean behind an interface-based (JDK) proxy now fails startup**, naming the bean (before: it
+  started and failed at the first handling). Use class-based proxies, Spring Boot's default.
+- **An `Outbox` bean registered also as the `EventDispatcher` stays the dispatcher** when the starter wraps it to
+  publish application events (the roles come from the bean's declared type); a bean registered as an `Outbox` and any
+  other Saga Forge SPI fails startup naming the two-bean rule.
 
 ## 0.6.1
 

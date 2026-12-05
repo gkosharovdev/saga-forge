@@ -172,14 +172,17 @@ class CommandFailureCompensationTest {
 
   @Test
   @DisplayName(
-      "021 (T026): a keyed command a policy stored first carries no saga, so its failure cannot be"
-          + " reported to one")
+      "021 (T026), 022: a keyed command a policy stored first carries no saga, so its failure"
+          + " reaches no instance")
   void policyFirstKeyedCommandIsNotReported() {
     String sagaId = fixture.packed("p-1");
     CommandId policyFirst = CommandId.keyed(ShipParcel.class, IdempotencyKey.of("parcel-p-1"));
 
-    assertThatThrownBy(() -> new CommandFailure(policyFirst, FailureClassification.FINAL, CAUSE, 1))
-        .isInstanceOf(IllegalArgumentException.class);
+    fixture
+        .transport()
+        .reportFailure(new CommandFailure(policyFirst, FailureClassification.FINAL, CAUSE, 1));
+
     assertThat(fixture.committed(sagaId).status()).isEqualTo(SagaStatus.RUNNING);
+    assertThat(fixture.transport().setAsides()).hasSize(1);
   }
 }

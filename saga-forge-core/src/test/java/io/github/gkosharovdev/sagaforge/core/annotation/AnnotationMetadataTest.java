@@ -265,13 +265,14 @@ class AnnotationMetadataTest {
     }
 
     @Test
-    void hasOnlyTheDeliveryAttributeDefaultingToInUnitOfWork() throws NoSuchMethodException {
-      // specs/007-in-memory-transport FR-010 adds delivery; before 007 @Command had no attributes.
+    void hasDeliveryAndRetryAttributesWithTheirDefaults() throws NoSuchMethodException {
+      // specs/007-in-memory-transport FR-010 adds delivery; 022 adds retry, empty by default.
       assertThat(Command.class.getDeclaredMethods())
           .extracting(java.lang.reflect.Method::getName)
-          .containsExactly("delivery");
+          .containsExactlyInAnyOrder("delivery", "retry");
       assertThat(Command.class.getDeclaredMethod("delivery").getDefaultValue())
           .isEqualTo(CommandDelivery.IN_UNIT_OF_WORK);
+      assertThat((Object[]) Command.class.getDeclaredMethod("retry").getDefaultValue()).isEmpty();
     }
   }
 

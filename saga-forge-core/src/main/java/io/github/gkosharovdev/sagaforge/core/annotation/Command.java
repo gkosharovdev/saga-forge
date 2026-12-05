@@ -23,4 +23,15 @@ public @interface Command {
    * @return the delivery of this command type
    */
   CommandDelivery delivery() default CommandDelivery.IN_UNIT_OF_WORK;
+
+  /**
+   * The durable retry budget of an outbox command ({@code specs/022-outbox-failure-policy}): at
+   * most one {@link RetryPolicy}, allowed only with {@link CommandDelivery#OUTBOX} (scanner rule
+   * R34). Empty by default, under which the transport's global attempts and backoff apply. The
+   * transport waits by storing a due time, so the total backoff is not limited; a host property for
+   * the type overrides the declared values.
+   *
+   * @return the command type's retry budget, or none
+   */
+  RetryPolicy[] retry() default {};
 }

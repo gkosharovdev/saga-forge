@@ -175,6 +175,21 @@ SagaFixture fixture = SagaFixture.of(OrderProcessingSaga.class)
   `result().commands()` holds the commands of the attempts that committed; `result().allAttempts()` holds every
   attempt, for example to check that a retry kept the same idempotency key.
 - `maxTotalRetryBackoff(...)` matches the runtime's setting.
+- `failureClassifier(...)` (repeatable) or `failureClassifiers(...)` classify failures before the markers, for steps
+  and outbox commands alike, as in production; pass the application's composition, for example
+  `ExceptionTypeClassifier.builder().finalOn(PartnerRejected.class).build()`, to make an unmarked rejection final.
+- A failing outbox command is delivered again up to `outboxCommandAttempts(n)` times (default 1), at once; a command
+  type with `@Command(delivery = OUTBOX, retry = @RetryPolicy(...))` uses its own attempts instead, and its backoff
+  waits advance `fixture.clock()`.
+- An outbox command sent outside any saga that is given up on is announced as a `CommandFailed` event:
+  `result().commandFailures()` lists them, `expectCommandFailed(type)`, `expectCommandFailed(type, classification)` and
+  `expectNoCommandFailed()` check them. `commandFailedEvents(false)` switches them off, like the runtime's setting.
+
+  ```java
+  fixture.whenInvoking(() -> runtime.commandGateway().send(new NotifyPartner("p-1")))
+          .expectCommandSetAside(NotifyPartner.class, FailureClassification.FINAL)
+          .expectCommandFailed(NotifyPartner.class, FailureClassification.FINAL);
+  ```
 
 ## Operating sagas: repairs, history and recovery
 

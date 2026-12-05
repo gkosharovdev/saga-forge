@@ -1,6 +1,7 @@
 package io.github.gkosharovdev.sagaforge.transport.inmemory;
 
 import java.time.Duration;
+import java.util.Map;
 
 /**
  * Tuning of an {@link InMemoryTransport} ({@code specs/007-in-memory-transport}
@@ -21,6 +22,8 @@ import java.time.Duration;
  *     removed
  * @param leadership the leader election timings of this transport's relay ({@code
  *     specs/013-active-standby-relay}); non-null
+ * @param commandRetry per outbox command type (by class name), an override of its retry budget
+ *     ({@code specs/022-outbox-failure-policy}); copied, empty by default
  */
 public record TransportSettings(
     int workers,
@@ -32,7 +35,8 @@ public record TransportSettings(
     int leaseBatchSize,
     Duration retention,
     Duration retentionSweepInterval,
-    LeadershipSettings leadership) {
+    LeadershipSettings leadership,
+    Map<String, CommandRetrySettings> commandRetry) {
 
   public TransportSettings {
     positive(workers, "workers");
@@ -50,6 +54,64 @@ public record TransportSettings(
     if (maxBackoff.compareTo(initialBackoff) < 0) {
       throw new IllegalArgumentException("maxBackoff must not be shorter than initialBackoff");
     }
+    if (commandRetry == null) {
+      throw new IllegalArgumentException("commandRetry must not be null");
+    }
+    commandRetry.forEach(
+        (type, budget) -> {
+          if (type == null || type.isBlank() || budget == null) {
+            throw new IllegalArgumentException(
+                "commandRetry must map class names to settings, found " + type + "=" + budget);
+          }
+        });
+    commandRetry = Map.copyOf(commandRetry);
+  }
+
+  /**
+   * Settings without command retry overrides, as before {@code specs/022-outbox-failure-policy}.
+   */
+  public TransportSettings(
+      int workers,
+      int maxAttempts,
+      Duration initialBackoff,
+      Duration maxBackoff,
+      Duration leaseDuration,
+      Duration pollInterval,
+      int leaseBatchSize,
+      Duration retention,
+      Duration retentionSweepInterval,
+      LeadershipSettings leadership) {
+    this(
+        workers,
+        maxAttempts,
+        initialBackoff,
+        maxBackoff,
+        leaseDuration,
+        pollInterval,
+        leaseBatchSize,
+        retention,
+        retentionSweepInterval,
+        leadership,
+        Map.of());
+  }
+
+  /**
+   * @return these settings with {@code value} as the per-command retry overrides, keyed by the
+   *     command's class name
+   */
+  public TransportSettings withCommandRetry(Map<String, CommandRetrySettings> value) {
+    return new TransportSettings(
+        workers,
+        maxAttempts,
+        initialBackoff,
+        maxBackoff,
+        leaseDuration,
+        pollInterval,
+        leaseBatchSize,
+        retention,
+        retentionSweepInterval,
+        leadership,
+        value);
   }
 
   /**
@@ -84,7 +146,8 @@ public record TransportSettings(
         leaseBatchSize,
         retention,
         retentionSweepInterval,
-        leadership);
+        leadership,
+        commandRetry);
   }
 
   /**
@@ -101,7 +164,8 @@ public record TransportSettings(
         leaseBatchSize,
         retention,
         retentionSweepInterval,
-        leadership);
+        leadership,
+        commandRetry);
   }
 
   /**
@@ -118,7 +182,8 @@ public record TransportSettings(
         leaseBatchSize,
         retention,
         retentionSweepInterval,
-        leadership);
+        leadership,
+        commandRetry);
   }
 
   /**
@@ -135,7 +200,8 @@ public record TransportSettings(
         leaseBatchSize,
         retention,
         retentionSweepInterval,
-        leadership);
+        leadership,
+        commandRetry);
   }
 
   /**
@@ -152,7 +218,8 @@ public record TransportSettings(
         leaseBatchSize,
         retention,
         retentionSweepInterval,
-        leadership);
+        leadership,
+        commandRetry);
   }
 
   /**
@@ -169,7 +236,8 @@ public record TransportSettings(
         value,
         retention,
         retentionSweepInterval,
-        leadership);
+        leadership,
+        commandRetry);
   }
 
   /**
@@ -186,7 +254,8 @@ public record TransportSettings(
         leaseBatchSize,
         value,
         sweepInterval,
-        leadership);
+        leadership,
+        commandRetry);
   }
 
   /**
@@ -203,7 +272,8 @@ public record TransportSettings(
         leaseBatchSize,
         retention,
         retentionSweepInterval,
-        value);
+        value,
+        commandRetry);
   }
 
   private static void positive(int value, String name) {

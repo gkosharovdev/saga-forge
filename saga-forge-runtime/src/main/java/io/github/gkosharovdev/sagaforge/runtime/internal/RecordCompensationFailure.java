@@ -1,6 +1,8 @@
 package io.github.gkosharovdev.sagaforge.runtime.internal;
 
+import io.github.gkosharovdev.sagaforge.core.failure.ClassifiedFailure;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.spi.CompensationStatus;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaFailure;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaInstance;
@@ -18,11 +20,11 @@ import java.util.function.Supplier;
  * becomes {@code FAILED} and the instance {@code COMPENSATION_FAILED}; steps not reached stay
  * {@code NOT_ATTEMPTED}. Nothing is retried.
  *
- * <p>The failure is classified with 005's {@link FailureClassifier} and the default one-attempt
- * policy: {@code FINAL}, {@code UNCLASSIFIED}, or {@code EXHAUSTED} for a transient cause after its
- * single attempt. If the locked instance is no longer compensating, or the step no longer waits for
- * its compensation (another process moved on), nothing is written and {@link #record} returns
- * {@code false}.
+ * <p>The failure is classified with the engine's {@link FailureClassifiers} and the default
+ * one-attempt policy: {@code FINAL}, {@code UNCLASSIFIED}, or {@code EXHAUSTED} for a transient
+ * cause after its single attempt. If the locked instance is no longer compensating, or the step no
+ * longer waits for its compensation (another process moved on), nothing is written and {@link
+ * #record} returns {@code false}.
  */
 final class RecordCompensationFailure implements UnitOfWork.Work<SagaFailure, String> {
 
@@ -85,14 +87,19 @@ final class RecordCompensationFailure implements UnitOfWork.Work<SagaFailure, St
 
   @Override
   public SagaFailure perform(WorkContext context) {
-    FailureClassification classification =
-        FailureClassifier.classify(cause, SagaModel.defaultRetryPolicy());
+    ClassifiedFailure classified =
+        context
+            .settings()
+            .failureClassifiers()
+            .classify(cause, List.of(SagaModel.defaultRetryPolicy().retryOn()));
+    FailureClassification classification = classified.classification();
     FailureClassification recorded =
         classification == FailureClassification.TRANSIENT
             ? FailureClassification.EXHAUSTED
             : classification;
     SagaFailure failure =
-        SagaFailure.of(step, cause, context.settings().sources().now(), recorded, 1);
+        SagaFailure.of(
+            step, cause, context.settings().sources().now(), recorded, 1, classified.causes());
     context.lifecycle().recordCompensationFailed(context.sagaId(), step, failure);
     return failure;
   }

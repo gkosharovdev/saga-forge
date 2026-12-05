@@ -1,6 +1,7 @@
 package io.github.gkosharovdev.sagaforge.transport.inmemory.support;
 
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandReceiver;
 import io.github.gkosharovdev.sagaforge.core.spi.HandlingReport;
 import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
@@ -35,6 +36,28 @@ public final class TransportUnderTest implements AutoCloseable {
       InMemoryMessageStore log,
       TransportSettings settings,
       Function<Object, HandlingReport> receive) {
+    this(boundary, log, settings, receive, FailureClassifiers.none());
+  }
+
+  /** A transport classifying failed commands through {@code classifiers} first (022). */
+  public TransportUnderTest(
+      TransportSettings settings,
+      Function<Object, HandlingReport> receive,
+      FailureClassifiers classifiers) {
+    this(
+        new InMemoryTransactionBoundary(),
+        new InMemoryMessageStore(),
+        settings,
+        receive,
+        classifiers);
+  }
+
+  private TransportUnderTest(
+      InMemoryTransactionBoundary boundary,
+      InMemoryMessageStore log,
+      TransportSettings settings,
+      Function<Object, HandlingReport> receive,
+      FailureClassifiers classifiers) {
     this.boundary = boundary;
     this.log = log;
     this.receiver = new RecordingReceiver(receive);
@@ -43,6 +66,7 @@ public final class TransportUnderTest implements AutoCloseable {
             .messageStore(log)
             .transactions(boundary)
             .settings(settings)
+            .failureClassifiers(classifiers)
             .logger((Logger) logger)
             .build();
   }

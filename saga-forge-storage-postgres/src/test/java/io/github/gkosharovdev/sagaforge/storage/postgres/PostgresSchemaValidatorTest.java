@@ -99,7 +99,7 @@ class PostgresSchemaValidatorTest {
             });
     assertThat(report.describe())
         .startsWith(
-            "Saga Forge's schema does not match V6 (process metadata): 2 failures, 1 warning.")
+            "Saga Forge's schema does not match V7 (failure causes): 2 failures, 1 warning.")
         .contains(
             "FAILURE saga_instance: column compensation_round is different (expected integer"
                 + " NOT NULL, found bigint NOT NULL)")

@@ -3,6 +3,7 @@ package io.github.gkosharovdev.sagaforge.runtime.fixtures.retry;
 import io.github.gkosharovdev.sagaforge.core.execution.harness.InMemorySagaContextStore;
 import io.github.gkosharovdev.sagaforge.core.execution.harness.MapHandlerInstanceProvider;
 import io.github.gkosharovdev.sagaforge.core.execution.harness.RecordingEventDispatcher;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.spi.HandlingReport;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaContextRecord;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaHandlingResult;
@@ -39,8 +40,14 @@ public final class RetryFixture {
 
   /** A started engine over the shared stores, waiting through {@code pause}. */
   public SagaRuntime engine(RecordingPause pause) {
+    return engine(pause, FailureClassifiers.none());
+  }
+
+  /** A started engine classifying failures through {@code classifiers} first (022). */
+  public SagaRuntime engine(RecordingPause pause, FailureClassifiers classifiers) {
     SagaRuntime engine =
         SagaRuntime.builder()
+            .failureClassifiers(classifiers)
             .register(RetrySaga.class, DeliveryPayments.class, CourierService.class, Delivery.class)
             .storage(storage)
             .contextStore(contextStore)

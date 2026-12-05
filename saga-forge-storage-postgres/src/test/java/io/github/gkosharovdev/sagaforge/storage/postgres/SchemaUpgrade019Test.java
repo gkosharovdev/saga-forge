@@ -62,7 +62,11 @@ class SchemaUpgrade019Test {
             List.of("saga_instance", "saga_lifecycle_history", "saga_message_store")) {
           assertThat(columns(statement, UPGRADED, table))
               .as(table)
-              .containsExactlyInAnyOrderElementsOf(columns(statement, FRESH, table));
+              .containsExactlyInAnyOrderElementsOf(
+                  columns(statement, FRESH, table).stream()
+                      // 022 added the failure_causes column after 019.
+                      .filter(column -> !column.startsWith("failure_causes "))
+                      .toList());
         }
 
         String afterFirstRun = single(statement, "SELECT to_jsonb(i)::text FROM saga_instance i");

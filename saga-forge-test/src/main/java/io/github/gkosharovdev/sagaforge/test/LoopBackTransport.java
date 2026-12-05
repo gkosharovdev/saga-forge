@@ -1,7 +1,11 @@
 package io.github.gkosharovdev.sagaforge.test;
 
+import io.github.gkosharovdev.sagaforge.core.annotation.RetryPolicy;
+import io.github.gkosharovdev.sagaforge.core.command.CommandFailed;
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
+import io.github.gkosharovdev.sagaforge.core.failure.ClassifiedFailure;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandFailure;
@@ -16,7 +20,9 @@ import io.github.gkosharovdev.sagaforge.core.spi.OutboxCommand;
 import io.github.gkosharovdev.sagaforge.core.spi.OutgoingCommand;
 import io.github.gkosharovdev.sagaforge.core.spi.OutgoingMessages;
 import io.github.gkosharovdev.sagaforge.core.spi.ScheduledMessage;
+import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageKind;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -27,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
@@ -38,12 +45,15 @@ import java.util.function.Supplier;
  * draining returns at once: the outer drain delivers what was queued.
  *
  * <p>A failing outbox command is classified as the in-memory transport's relay classifies it
- * ({@code specs/012-outbox-command-failure-feedback} contracts/fixture.md): a {@code FinalFailure}
- * is given up on after one attempt, any other failure is delivered again, at once, up to {@code
- * outboxCommandAttempts} attempts. A command a saga sent that was given up on is reported to {@code
- * CommandReceiver.receiveFailure} as {@code FINAL} or {@code EXHAUSTED}, so its saga reacts in the
- * same drain. Every failed attempt and every give-up, saga-scoped or not, goes to the open {@link
- * Recording}.
+ * ({@code specs/012-outbox-command-failure-feedback} contracts/fixture.md, {@code
+ * specs/022-outbox-failure-policy}): through the {@link FailureClassifiers} the runtime uses, with
+ * the command's declared {@code retryOn}. A {@code FINAL} failure is given up on after one attempt;
+ * any other is delivered again, up to the command's declared {@code @Command(retry)} attempts,
+ * advancing the clock by its backoff, or else up to {@code outboxCommandAttempts} attempts, at
+ * once. Every command given up on is reported to {@code CommandReceiver.receiveFailure} as {@code
+ * FINAL} or {@code EXHAUSTED}: a saga's reacts in the same drain, any other is announced as a
+ * {@link CommandFailed} event, which is collected, not delivered. Every failed attempt and every
+ * give-up, saga-scoped or not, goes to the open {@link Recording}.
  *
  * <p>Outcome events ({@code specs/011-saga-outcome-events}) of committed batches are collected for
  * {@link EventResult#outcomeEvents()} instead of being queued: the runtime hands them to no saga.
@@ -65,6 +75,10 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
   private final Map<OutgoingMessages, OutgoingMessages> staged = new IdentityHashMap<>();
 
   private final List<SagaOutcome> outcomes = new ArrayList<>();
+  private final List<CommandFailed> commandFailures = new ArrayList<>();
+  private final FailureClassifiers classifiers;
+  private final DomainTypes domainTypes;
+  private final Consumer<Duration> retryPause;
   private final ScheduledMessages scheduled;
   private final KeyedMessageIds keyedIds;
   private final System.Logger logger;
@@ -83,6 +97,9 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
    * @param metadataAccessor captures the metadata of an event published outside any unit of work
    *     (019)
    * @param interceptor told when an outbox command is being delivered
+   * @param classifiers classify a failed command, as the runtime's (022)
+   * @param domainTypes find a command type's declared retry budget (022)
+   * @param retryPause waits out a declared budget's backoff, by advancing the fixture clock (022)
    */
   LoopBackTransport(
       int outboxCommandAttempts,
@@ -91,7 +108,13 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
       KeyedMessageIds keyedIds,
       System.Logger logger,
       MetadataAccessor metadataAccessor,
-      FixtureCommandInterceptor interceptor) {
+      FixtureCommandInterceptor interceptor,
+      FailureClassifiers classifiers,
+      DomainTypes domainTypes,
+      Consumer<Duration> retryPause) {
+    this.classifiers = classifiers;
+    this.domainTypes = domainTypes;
+    this.retryPause = retryPause;
     this.outboxCommandAttempts = outboxCommandAttempts;
     this.maxDeliveries = maxDeliveries;
     this.scheduled = scheduled;
@@ -214,6 +237,8 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
       for (Object event : kept.events()) {
         if (event instanceof SagaOutcome outcome) {
           outcomes.add(outcome);
+        } else if (event instanceof CommandFailed failed) {
+          commandFailures.add(failed);
         } else {
           // 014: delivered with the instance that recorded it, as the in-memory transport does.
           queue.add(new EventDelivery(event, kept.sagaId(), kept.metadata()));
@@ -229,6 +254,15 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
   synchronized List<SagaOutcome> takeOutcomes() {
     List<SagaOutcome> taken = List.copyOf(outcomes);
     outcomes.clear();
+    return taken;
+  }
+
+  /**
+   * @return the {@code CommandFailed} events committed since the last call, in commit order (022)
+   */
+  synchronized List<CommandFailed> takeCommandFailures() {
+    List<CommandFailed> taken = List.copyOf(commandFailures);
+    commandFailures.clear();
     return taken;
   }
 
@@ -249,6 +283,7 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
     queue.clear();
     staged.clear();
     outcomes.clear();
+    commandFailures.clear();
   }
 
   /**
@@ -345,11 +380,19 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
   }
 
   /**
-   * Delivers {@code command} until it is handled or given up on; records a give-up and reports a
-   * given-up saga-scoped command to its saga.
+   * Delivers {@code command} until it is handled or given up on; records a give-up and reports it
+   * to the runtime, which hands a saga's to the saga and announces any other as {@link
+   * CommandFailed}.
    */
   private void deliverCommand(
       CommandReceiver commands, OutgoingCommand command, SagaMetadata metadata) {
+    Optional<RetryPolicy> declared =
+        domainTypes.commandRetry(command.command().getClass()).stream().findFirst();
+    int maxAttempts = declared.map(RetryPolicy::maxAttempts).orElse(outboxCommandAttempts);
+    List<Class<? extends Throwable>> retryOn =
+        declared
+            .map(policy -> List.<Class<? extends Throwable>>of(policy.retryOn()))
+            .orElse(List.of());
     for (int attempt = 1; ; attempt++) {
       RuntimeException failure = attempt(commands, command, metadata);
       if (failure == null) {
@@ -359,28 +402,52 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
       if (open != null) {
         open.commandFailed(failure);
       }
-      boolean isFinal = FailureClassification.of(failure) == FailureClassification.FINAL;
-      if (isFinal || attempt >= outboxCommandAttempts) {
-        FailureClassification classification =
-            isFinal ? FailureClassification.FINAL : FailureClassification.EXHAUSTED;
-        if (open != null) {
-          open.setAside(
-              new CommandSetAside(
-                  command.command().getClass(),
-                  command.commandId(),
-                  classification,
-                  failure.getClass().getName(),
-                  attempt));
-        }
-        if (command.commandId().sagaScoped()) {
-          commands.receiveFailure(
-              new CommandFailure(
-                  command.commandId(), classification, failure.getClass().getName(), attempt),
-              transaction -> {});
-        }
-        return;
+      ClassifiedFailure classified = classifiers.classify(failure, retryOn);
+      boolean isFinal = classified.classification() == FailureClassification.FINAL;
+      if (!isFinal && attempt < maxAttempts) {
+        int failed = attempt;
+        declared.ifPresent(policy -> retryPause.accept(waitAfter(policy, failed)));
+        continue;
       }
+      FailureClassification classification =
+          isFinal ? FailureClassification.FINAL : FailureClassification.EXHAUSTED;
+      if (open != null) {
+        open.setAside(
+            new CommandSetAside(
+                command.command().getClass(),
+                command.commandId(),
+                classification,
+                failure.getClass().getName(),
+                attempt));
+      }
+      CommandFailure report =
+          new CommandFailure(
+              command.commandId(),
+              classification,
+              failure.getClass().getName(),
+              attempt,
+              classified.causes());
+      try {
+        commands.receiveFailure(report, transaction -> {});
+      } catch (UnsupportedOperationException noReceiver) {
+        if (command.commandId().sagaScoped()) {
+          throw noReceiver;
+        }
+        // A receiver without receiveFailure: the command is only set aside, as the relay does.
+      }
+      return;
     }
+  }
+
+  /**
+   * @return a declared budget's wait after {@code attempts} failed attempts: {@code min(initial *
+   *     multiplier^(attempts-1), cap)}, as the in-memory transport computes it
+   */
+  private static Duration waitAfter(RetryPolicy policy, int attempts) {
+    long cap =
+        policy.maxBackoffMillis() == 0 ? policy.initialBackoffMillis() : policy.maxBackoffMillis();
+    double millis = policy.initialBackoffMillis() * Math.pow(policy.multiplier(), attempts - 1);
+    return Duration.ofMillis(millis >= cap ? cap : (long) millis);
   }
 
   /**

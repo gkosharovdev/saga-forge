@@ -91,7 +91,7 @@ building on unfinished work.
 | 019 | Process metadata propagation (**done** 2026-11-27, `specs/019-process-metadata`; W15 is a reported need: booking-service never adopted Saga Forge) | SF-10 | new G-ADOPT-05, G-010-04 (partly) | W15 | P2 |
 | 020 | Spring context tests without a database (**done** 2026-11-30, `specs/020-spring-context-tests`) | SF-12 | G-009-01 | W12 | P2 |
 | 021 | Sender-supplied command identity: idempotency keys for `send`, keyed `schedule` (**implemented** 2026-12-05, `specs/021-sender-command-identity`, no schema change) | SF-9, SF-15 | G-ADOPT-06, G-ADOPT-09 | W14, the stale-safe `dueAt` convention of W16 | P1 |
-| 022 | Failure policy for outbox commands: classification by type, per-command retry budget, failure reports, Resilience4j | SF-14, SF-16, SF-19, SF-20 | G-ADOPT-08, G-ADOPT-10, G-ADOPT-11, G-ADOPT-12, G-ADOPT-13, G-020-10 | the rejection-translating handlers, the Stripe-sized global budget | P1 |
+| 022 | Failure policy for outbox commands: classification by type, per-command retry budget, failure reports, Resilience4j (**implemented** 2026-12-05, `specs/022-outbox-failure-policy`, Postgres V7) | SF-14, SF-16, SF-19, SF-20 | G-ADOPT-08, G-ADOPT-10, G-ADOPT-11, G-ADOPT-12, G-ADOPT-13, G-020-10 | the rejection-translating handlers, the Stripe-sized global budget | P1 |
 | 0.6.1 | Patch: model collection tolerates unresolvable library beans; set-aside no longer turns root health `DOWN` (2026-12-02; **implemented** 2026-12-03, branch `fix/0.6.1-collector-and-health`); ahead of 021 | SF-21, SF-22 | G-ADOPT-14, G-ADOPT-15 | the springdoc pin's urgency; the `deploy` health group | P1 |
 | 023 | Message operations: list, redeliver and discard set-aside messages, audited (2026-12-02) | SF-23 | G-ADOPT-16 | the SQL redelivery runbook (W17) | P2 |
 | 015b | Retry a failed saga from its failed step (moved after 022, 2026-11-27; after 023, 2026-12-02) | SF-5 | G-015-01 | — (booking-service does not need it) | P2 |
@@ -514,6 +514,11 @@ key-derived `CommandId` also survives `SagaFixture.reset()` unchanged, which rem
 ids still restart).
 
 ### 022: Failure policy for outbox commands
+
+**Status: implemented** 2026-12-05 (`specs/022-outbox-failure-policy`). `FailureClassifier`/`FailureClassifiers` before the
+markers, `saga-forge.failures.*`, `@Command(retry = ...)` (R34) and per-type budgets, `FailureCauses` on failures and
+triggers (V7), `CommandFailed` for non-saga commands, the Resilience4j adapter and recipe, the JDK-proxy startup check,
+the outbox post-processor keeping the dispatcher role. Remaining limits: G-022-01 to G-022-08 in memory.md.
 
 **Problem.** Classification works only through the marker interfaces `TransientFailure`/`FinalFailure`, which a
 jMolecules-only domain cannot implement, so an unmarked business rejection in an outbox handler is retried for minutes

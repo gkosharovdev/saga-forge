@@ -26,11 +26,16 @@ public void on(OrderCompletedEvent event) {
 
 Source: `saga-forge-example-spring/src/main/java/io/github/gkosharovdev/sagaforge/example/spring/ReceiptPolicy.java`
 
-Both commands are `@Command(delivery = CommandDelivery.OUTBOX)` types. The handler has no deduplication of its own:
+Both commands are `@Command(delivery = CommandDelivery.OUTBOX)` types. The handler has no deduplication of its own (the
+`receiptFailures` queue lets the example's tests make a mail fail, see [Failure classification](failure-classification.md)):
 
 ```java
 @CommandHandler
 public void handle(SendReceiptCommand command) {
+  RuntimeException failure = receiptFailures.poll();
+  if (failure != null) {
+    throw failure;
+  }
   receipts.add(command.orderId());
 }
 ```

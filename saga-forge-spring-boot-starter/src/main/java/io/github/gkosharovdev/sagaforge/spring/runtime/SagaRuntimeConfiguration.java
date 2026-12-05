@@ -2,6 +2,7 @@ package io.github.gkosharovdev.sagaforge.spring.runtime;
 
 import io.github.gkosharovdev.sagaforge.core.command.CommandGateway;
 import io.github.gkosharovdev.sagaforge.core.event.EventPublisher;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.spi.AggregateEventSource;
 import io.github.gkosharovdev.sagaforge.core.spi.AggregateResolver;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDispatcher;
@@ -18,11 +19,14 @@ import io.github.gkosharovdev.sagaforge.runtime.SagaRuntime;
 import io.github.gkosharovdev.sagaforge.spring.SagaForgeConfigurationException;
 import io.github.gkosharovdev.sagaforge.spring.SagaForgeProperties;
 import io.github.gkosharovdev.sagaforge.spring.SpringTransactionConfiguration;
+import io.github.gkosharovdev.sagaforge.spring.failure.SagaForgeFailureConfiguration;
+import io.github.gkosharovdev.sagaforge.spring.host.SpringHandlerInstanceProvider;
 import io.github.gkosharovdev.sagaforge.spring.host.SpringHostConfiguration;
 import io.github.gkosharovdev.sagaforge.spring.storage.PostgresStorageConfiguration;
 import io.github.gkosharovdev.sagaforge.spring.telemetry.SagaForgeTelemetry;
 import io.github.gkosharovdev.sagaforge.spring.telemetry.SagaForgeTelemetryConfiguration;
 import io.github.gkosharovdev.sagaforge.spring.transport.InMemoryTransportConfiguration;
+import io.github.gkosharovdev.sagaforge.spring.transport.TransportProperties;
 import java.time.Clock;
 import java.util.List;
 import java.util.Optional;
@@ -46,6 +50,7 @@ import org.springframework.core.env.Environment;
 @AutoConfiguration(
     after = {
       SagaForgeDomainTypesConfiguration.class,
+      SagaForgeFailureConfiguration.class,
       SagaForgeTelemetryConfiguration.class,
       SpringTransactionConfiguration.class,
       PostgresStorageConfiguration.class,
@@ -96,6 +101,8 @@ public class SagaRuntimeConfiguration {
       ObjectProvider<AggregateEventSource> eventSources,
       ObjectProvider<MetadataAccessor> metadataAccessor,
       ObjectProvider<SagaRuntimeCustomizer> customizers,
+      ObjectProvider<FailureClassifiers> failureClassifiers,
+      ObjectProvider<TransportProperties> transportProperties,
       Environment environment) {
     properties.validate();
     StorageDetection detection = new StorageDetection(beanFactory.getBeanClassLoader());
@@ -139,6 +146,7 @@ public class SagaRuntimeConfiguration {
             .dispatcher(eventDispatcher)
             .maxTotalRetryBackoff(properties.getRuntime().getMaxTotalRetryBackoff())
             .outcomeEvents(properties.getOutcomeEvents().isEnabled())
+            .commandFailedEvents(properties.getCommandFailedEvents().isEnabled())
             .recovery(properties.recoverySettings())
             .clock(clock.getIfUnique(Clock::systemUTC))
             .propertyResolver(key -> Optional.ofNullable(environment.getProperty(key)));
@@ -149,6 +157,10 @@ public class SagaRuntimeConfiguration {
     aggregateResolvers.orderedStream().forEach(builder::aggregateResolver);
     eventSources.orderedStream().forEach(builder::aggregateEventSource);
     metadataAccessor.ifAvailable(builder::metadataAccessor);
+    failureClassifiers.ifAvailable(builder::failureClassifiers);
+    transportProperties.ifAvailable(
+        transport ->
+            CommandBudgetChecks.verify(transport.commandRetry().keySet(), model, vocabularies));
     SagaForgeTelemetry resolved = telemetry.getIfAvailable(SagaForgeTelemetry::none);
     builder.openTelemetry(resolved.openTelemetry()).telemetry(resolved.settings());
     customizers.orderedStream().forEach(customizer -> customizer.customize(builder));
@@ -171,7 +183,14 @@ public class SagaRuntimeConfiguration {
   @ConditionalOnMissingBean
   public SagaRuntimeLifecycle sagaForgeRuntimeLifecycle(
       ConfigurableListableBeanFactory beanFactory) {
-    return new SagaRuntimeLifecycle(soleRuntime(beanFactory));
+    return new SagaRuntimeLifecycle(
+        soleRuntime(beanFactory),
+        () -> {
+          if (beanFactory.getBeanProvider(HandlerInstanceProvider.class).getIfAvailable()
+              instanceof SpringHandlerInstanceProvider spring) {
+            spring.verifyInstances();
+          }
+        });
   }
 
   /**

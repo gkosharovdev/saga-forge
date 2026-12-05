@@ -4,6 +4,7 @@ import io.github.gkosharovdev.sagaforge.core.command.CommandId;
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTrigger;
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTriggerKind;
 import io.github.gkosharovdev.sagaforge.core.deadline.OpenDeadline;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureCauses;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
 import io.github.gkosharovdev.sagaforge.core.operations.OperatorRequest;
 import io.github.gkosharovdev.sagaforge.core.operations.SagaResolution;
@@ -72,7 +73,8 @@ final class SagaInstanceRows {
           "open_deadlines",
           "resolution",
           "compensation_round",
-          "metadata");
+          "metadata",
+          "failure_causes");
 
   static final String STATE_FIELD = "saga_instance.state";
   static final String STEPS_FIELD = "saga_instance.steps";
@@ -126,12 +128,13 @@ final class SagaInstanceRows {
   }
 
   /**
-   * Binds {@code instance} to parameters 1 to 20, in {@link #COLUMNS} order; {@code state} (3),
+   * Binds {@code instance} to parameters 1 to 21, in {@link #COLUMNS} order; {@code state} (3),
    * {@code steps} (7), {@code pending_retry} (15), {@code compensation_trigger} (16; both SQL
    * {@code NULL} when absent) and {@code open_deadlines} (17) and {@code resolution} (18; SQL
-   * {@code NULL} when absent) and {@code metadata} (20, 019) are JSON text for {@code ?::jsonb}
-   * placeholders. Everything is encoded before the first parameter is set, so an unsupported value
-   * fails with {@link IllegalArgumentException} before any SQL runs.
+   * {@code NULL} when absent), {@code metadata} (20, 019) and {@code failure_causes} (21, 022; SQL
+   * {@code NULL} without a failure) are JSON text for {@code ?::jsonb} placeholders. Everything is
+   * encoded before the first parameter is set, so an unsupported value fails with {@link
+   * IllegalArgumentException} before any SQL runs.
    *
    * @throws IllegalArgumentException if {@code sagaId}, {@code sagaType}, {@code status}, {@code
    *     createdAt}, or {@code lastModifiedAt} is {@code null}, or a {@code state} value is outside
@@ -162,6 +165,7 @@ final class SagaInstanceRows {
     statement.setString(18, resolution);
     statement.setInt(19, instance.compensationRound());
     statement.setString(20, metadata);
+    statement.setString(21, encodeCauses(instance.failure()));
   }
 
   /**
@@ -459,6 +463,7 @@ final class SagaInstanceRows {
     Object storedAttempts = row.getObject("failure_attempts");
     int attempts =
         storedAttempts instanceof Number number && number.intValue() >= 1 ? number.intValue() : 1;
+    String causes = row.getString("failure_causes");
     return new SagaFailure(
         stepName,
         row.getString("failure_cause_type"),
@@ -467,7 +472,69 @@ final class SagaInstanceRows {
         classification == null
             ? FailureClassification.UNCLASSIFIED
             : parseEnum(FailureClassification.class, "failure_classification", classification),
-        attempts);
+        attempts,
+        causes == null
+            ? null
+            : causesFromPlain("failure_causes", JsonCodec.decodeObject("failure_causes", causes)));
+  }
+
+  // --- failure causes (022)
+  // -----------------------------------------------------------------------------------------
+
+  private static final String TYPES = "types";
+  private static final String TRUNCATED = "truncated";
+  private static final String DECIDING_TYPE = "decidingType";
+  private static final String CAUSES = "causes";
+
+  /**
+   * @return {@code failure}'s cause chain as JSON text for {@code failure_causes}, or {@code null}
+   *     for SQL {@code NULL} when there is no failure
+   */
+  static String encodeCauses(SagaFailure failure) {
+    return failure == null
+        ? null
+        : JsonCodec.encodeObject("failure_causes", causesToPlain(failure.causes()));
+  }
+
+  static Map<String, Object> causesToPlain(FailureCauses causes) {
+    Map<String, Object> plain = new LinkedHashMap<>();
+    plain.put(TYPES, new ArrayList<Object>(causes.types()));
+    plain.put(TRUNCATED, causes.truncated());
+    if (causes.decidingType() != null) {
+      plain.put(DECIDING_TYPE, causes.decidingType());
+    }
+    return plain;
+  }
+
+  /**
+   * @return the cause chain stored at {@code path}; contract F6: a missing chain is the caller's
+   *     {@code FailureCauses.unknown(causeType)}
+   */
+  static FailureCauses causesFromPlain(String path, Object value) {
+    Map<?, ?> plain = requireType(Map.class, path, value);
+    List<?> stored = requireType(List.class, path + "." + TYPES, plain.get(TYPES));
+    List<String> types = new ArrayList<>(stored.size());
+    for (int i = 0; i < stored.size(); i++) {
+      types.add(requireType(String.class, path + "." + TYPES + "[" + i + "]", stored.get(i)));
+    }
+    Object truncated = plain.get(TRUNCATED);
+    Object deciding = plain.get(DECIDING_TYPE);
+    try {
+      return new FailureCauses(
+          types,
+          truncated != null
+              && requireType(Boolean.class, path + "." + TRUNCATED, truncated).booleanValue(),
+          deciding == null
+              ? null
+              : requireType(String.class, path + "." + DECIDING_TYPE, deciding));
+    } catch (IllegalArgumentException e) {
+      throw new IllegalStateException(path + " holds an invalid cause chain: " + e.getMessage(), e);
+    }
+  }
+
+  private static FailureCauses optionalCauses(String path, Map<?, ?> failure) {
+    Object causes = failure.get(CAUSES);
+    return causes == null ? null : causesFromPlain(path + "." + CAUSES, causes);
   }
 
   // --- handled commands and pending retry (005)
@@ -529,6 +596,7 @@ final class SagaInstanceRows {
     last.put(FAILED_AT, failure.failedAt().toString());
     last.put(CLASSIFICATION, failure.classification().name());
     last.put(ATTEMPTS, failure.attempts());
+    last.put(CAUSES, causesToPlain(failure.causes()));
     Map<String, Object> plain = new LinkedHashMap<>();
     plain.put(TRIGGER_STEP, retry.triggerStep());
     plain.put(ATTEMPTS_STARTED, retry.attemptsStarted());
@@ -562,7 +630,8 @@ final class SagaInstanceRows {
                   lastPath + "." + CLASSIFICATION,
                   requireType(
                       String.class, lastPath + "." + CLASSIFICATION, last.get(CLASSIFICATION))),
-              requireType(Number.class, lastPath + "." + ATTEMPTS, last.get(ATTEMPTS)).intValue());
+              requireType(Number.class, lastPath + "." + ATTEMPTS, last.get(ATTEMPTS)).intValue(),
+              optionalCauses(lastPath, last));
       return new PendingRetry(
           requireType(String.class, path + "." + TRIGGER_STEP, plain.get(TRIGGER_STEP)),
           requireType(Number.class, path + "." + ATTEMPTS_STARTED, plain.get(ATTEMPTS_STARTED))
@@ -587,6 +656,7 @@ final class SagaInstanceRows {
     plain.put(FAILED_AT, failure.failedAt().toString());
     plain.put(CLASSIFICATION, failure.classification().name());
     plain.put(ATTEMPTS, failure.attempts());
+    plain.put(CAUSES, causesToPlain(failure.causes()));
     return plain;
   }
 
@@ -604,7 +674,8 @@ final class SagaInstanceRows {
               FailureClassification.class,
               path + "." + CLASSIFICATION,
               requireType(String.class, path + "." + CLASSIFICATION, plain.get(CLASSIFICATION))),
-          requireType(Number.class, path + "." + ATTEMPTS, plain.get(ATTEMPTS)).intValue());
+          requireType(Number.class, path + "." + ATTEMPTS, plain.get(ATTEMPTS)).intValue(),
+          optionalCauses(path, plain));
     } catch (IllegalArgumentException | java.time.format.DateTimeParseException e) {
       throw new IllegalStateException(path + " holds an invalid failure: " + e.getMessage(), e);
     }

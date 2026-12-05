@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTrigger;
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTriggerKind;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureCauses;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandFailure;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaFailure;
@@ -311,5 +312,79 @@ class OutcomeTypesTest {
             SagaCompensated.class.isAnnotationPresent(
                 io.github.gkosharovdev.sagaforge.core.annotation.DomainEvent.class))
         .isFalse();
+  }
+
+  @Nested
+  class Causes {
+
+    private final FailureCauses chain =
+        new FailureCauses(
+            java.util.List.of("java.lang.IllegalStateException", "com.example.Rejected"),
+            false,
+            "com.example.Rejected");
+
+    @Test
+    void aCommandFailedTriggerCarriesTheReportsCauseChain() {
+      CommandFailure report =
+          new CommandFailure(
+              CommandId.of("saga-1", "processPayment", "com.example.Charge", 1),
+              FailureClassification.FINAL,
+              "java.lang.IllegalStateException",
+              1,
+              chain);
+
+      assertThat(OutcomeTrigger.of(CompensationTrigger.commandFailed(report, AT)).causes())
+          .isEqualTo(chain);
+    }
+
+    @Test
+    void aTriggerCarriesTheFailuresCauseChain() {
+      SagaFailure failure =
+          new SagaFailure(
+              "processPayment",
+              "java.lang.IllegalStateException",
+              null,
+              AT,
+              FailureClassification.FINAL,
+              1,
+              chain);
+      CompensationTrigger trigger = CompensationTrigger.failed(failure, AT);
+
+      assertThat(OutcomeTrigger.of(trigger).causes()).isEqualTo(chain);
+    }
+
+    @Test
+    void aTriggerWithoutACauseHasNoCauses() {
+      assertThat(REJECTED.causes()).isNull();
+      assertThatThrownBy(
+              () ->
+                  new OutcomeTrigger(
+                      CompensationTriggerKind.FAILURE_OUTCOME,
+                      "rejectOrder",
+                      null,
+                      null,
+                      null,
+                      AT,
+                      null,
+                      null,
+                      null,
+                      chain))
+          .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void theOlderConstructorRecordsTheCauseTypeAlone() {
+      OutcomeTrigger trigger =
+          new OutcomeTrigger(
+              CompensationTriggerKind.FINAL_FAILURE,
+              "processPayment",
+              FailureClassification.FINAL,
+              "java.lang.IllegalStateException",
+              1,
+              AT);
+
+      assertThat(trigger.causes())
+          .isEqualTo(FailureCauses.unknown("java.lang.IllegalStateException"));
+    }
   }
 }

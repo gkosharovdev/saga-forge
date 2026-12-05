@@ -1,5 +1,6 @@
 package io.github.gkosharovdev.sagaforge.test;
 
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandReceiver;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDispatcher;
 import io.github.gkosharovdev.sagaforge.core.spi.EventReceiver;
@@ -47,6 +48,7 @@ public final class InMemorySagaInfrastructure {
   private final AggregateStore aggregates;
   private final FixtureCommandInterceptor interceptor;
   private final LoopBackTransport transport;
+  private final FailureClassifiers failureClassifiers;
   private final FixtureLogger logger;
   private final AtomicInteger sagaIds = new AtomicInteger();
   private final AtomicInteger unitOfWorkIds = new AtomicInteger();
@@ -80,7 +82,11 @@ public final class InMemorySagaInfrastructure {
             keyedIds,
             logger,
             builder.metadataAccessor,
-            interceptor);
+            interceptor,
+            builder.failureClassifiers,
+            builder.domainTypes,
+            clock::advance);
+    this.failureClassifiers = builder.failureClassifiers;
     List<Participant> participants = new ArrayList<>();
     participants.add(storage);
     if (aggregates != null) {
@@ -146,7 +152,8 @@ public final class InMemorySagaInfrastructure {
    * Sets the runtime's test hooks on {@code runtime}: the command interceptor that records every
    * command, retry waits that advance {@link #clock()} instead of sleeping, the logger that keeps
    * logged exceptions for failure messages, saga ids {@code saga-1, saga-2, ...}, unit-of-work ids
-   * {@code uow-1, ...} and recovery sweeps off. It sets no storage, transaction or delivery
+   * {@code uow-1, ...}, recovery sweeps off and the {@linkplain Builder#failureClassifiers failure
+   * classifiers} the outbox classifies with (022). It sets no storage, transaction or delivery
    * plug-in.
    *
    * @throws IllegalArgumentException if {@code runtime} is {@code null}
@@ -161,7 +168,8 @@ public final class InMemorySagaInfrastructure {
         .logger(logger)
         .sagaIds(() -> "saga-" + sagaIds.incrementAndGet())
         .unitOfWorkIds(() -> "uow-" + unitOfWorkIds.incrementAndGet())
-        .recovery(RecoverySettings.defaults().withEnabled(false));
+        .recovery(RecoverySettings.defaults().withEnabled(false))
+        .failureClassifiers(failureClassifiers);
   }
 
   /**
@@ -353,6 +361,7 @@ public final class InMemorySagaInfrastructure {
     private int maxDeliveries = LoopBackTransport.MAX_DELIVERIES;
     private Set<Class<?>> aggregateTypes;
     private DomainTypes domainTypes = DomainTypes.builtIn();
+    private FailureClassifiers failureClassifiers = FailureClassifiers.none();
     private List<CommandFailureRule> rules = List.of();
     private Set<Class<?>> handledTypes = Set.of();
     private boolean handleAll = true;
@@ -429,6 +438,36 @@ public final class InMemorySagaInfrastructure {
         throw new IllegalArgumentException("aggregateTypes and domainTypes must not be null");
       }
       this.aggregateTypes = Set.copyOf(aggregateTypes);
+      this.domainTypes = domainTypes;
+      return this;
+    }
+
+    /**
+     * How a failing outbox command is classified, and, through {@link #customize}, a step's failure
+     * ({@code specs/022-outbox-failure-policy}); default {@link FailureClassifiers#none()}: the
+     * markers only. Pass the application's composition so that tests classify as production.
+     *
+     * @throws IllegalArgumentException if {@code classifiers} is {@code null}
+     */
+    public Builder failureClassifiers(FailureClassifiers classifiers) {
+      if (classifiers == null) {
+        throw new IllegalArgumentException("classifiers must not be null");
+      }
+      this.failureClassifiers = classifiers;
+      return this;
+    }
+
+    /**
+     * The vocabularies that find an outbox command's declared retry budget ({@code
+     * specs/022-outbox-failure-policy}); default {@link DomainTypes#builtIn()}. {@link #aggregates}
+     * sets it too.
+     *
+     * @throws IllegalArgumentException if {@code domainTypes} is {@code null}
+     */
+    public Builder domainTypes(DomainTypes domainTypes) {
+      if (domainTypes == null) {
+        throw new IllegalArgumentException("domainTypes must not be null");
+      }
       this.domainTypes = domainTypes;
       return this;
     }

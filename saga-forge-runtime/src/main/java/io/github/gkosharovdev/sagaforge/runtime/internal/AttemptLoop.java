@@ -1,7 +1,9 @@
 package io.github.gkosharovdev.sagaforge.runtime.internal;
 
 import io.github.gkosharovdev.sagaforge.core.annotation.RetryPolicy;
+import io.github.gkosharovdev.sagaforge.core.failure.ClassifiedFailure;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.spi.HandlingOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.PendingRetry;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaFailure;
@@ -29,9 +31,9 @@ import java.util.function.Supplier;
  * <p>Holds the instance's in-process lock for the whole sequence, so one unit of work per instance
  * still holds (004 FR-025). Each attempt is a new unit of work running {@link RunSteps}, re-running
  * the triggering event from the start. After a failed attempt the failure is classified with the
- * failing step's {@code @RetryPolicy} ({@link FailureClassifier}): a {@code TRANSIENT} failure with
- * attempts left claims the next attempt ({@link ClaimAttempt}), waits the policy's backoff and runs
- * it; any other outcome is written {@code FAILED} ({@link RecordFailure}), a {@code TRANSIENT}
+ * failing step's {@code @RetryPolicy} ({@link FailureClassifiers}): a {@code TRANSIENT} failure
+ * with attempts left claims the next attempt ({@link ClaimAttempt}), waits the policy's backoff and
+ * runs it; any other outcome is written {@code FAILED} ({@link RecordFailure}), a {@code TRANSIENT}
  * failure on the last attempt as {@code EXHAUSTED}. A redelivery that finds a retry claimed by an
  * earlier call claims the next attempt before running it, or writes {@code FAILED} {@code
  * EXHAUSTED} if none is left. An interrupted wait returns {@code NOT_HANDLED} with the claimed
@@ -101,11 +103,11 @@ final class AttemptLoop {
           }
           case Failed failed -> {
             RetryPolicy policy = trigger.saga().retryPolicyOf(failed.step());
-            FailureClassification classification =
-                FailureClassifier.classify(failed.cause(), policy);
+            ClassifiedFailure classified = classify(trigger, failed);
+            FailureClassification classification = classified.classification();
             if (classification != FailureClassification.TRANSIENT
                 || failed.attempt() >= policy.maxAttempts()) {
-              return failedWrite(trigger, failed, classification, instanceLease);
+              return failedWrite(trigger, failed, classified, instanceLease);
             }
             SagaFailure transientFailure =
                 SagaFailure.of(
@@ -113,12 +115,13 @@ final class AttemptLoop {
                     failed.cause(),
                     settings.sources().now(),
                     FailureClassification.TRANSIENT,
-                    failed.attempt());
+                    failed.attempt(),
+                    classified.causes());
             int next = failed.attempt() + 1;
             PendingRetry claim = new PendingRetry(trigger.step().name(), next, transientFailure);
             if (!ClaimAttempt.afterFailure(
                 with, trigger.saga(), failed.correlation(), claim, failed.cause())) {
-              return failedWrite(trigger, failed, classification, instanceLease);
+              return failedWrite(trigger, failed, classified, instanceLease);
             }
             long wait = Backoff.waitBefore(policy, next);
             with.diagnostics()
@@ -162,8 +165,19 @@ final class AttemptLoop {
     return finalOrFailed(trigger, resume.correlation(), failure, null, instanceLease);
   }
 
+  /**
+   * Classifies a rolled-back attempt's failure through the engine's classifiers, then the markers,
+   * then the failing step's {@code retryOn} types (specs/022-outbox-failure-policy C1).
+   */
+  private ClassifiedFailure classify(Trigger trigger, Failed failed) {
+    return settings
+        .failureClassifiers()
+        .classify(failed.cause(), List.of(trigger.saga().retryPolicyOf(failed.step()).retryOn()));
+  }
+
   private SagaHandlingResult failedWrite(
-      Trigger trigger, Failed failed, FailureClassification classification, Lease instanceLease) {
+      Trigger trigger, Failed failed, ClassifiedFailure classified, Lease instanceLease) {
+    FailureClassification classification = classified.classification();
     FailureClassification recorded =
         classification == FailureClassification.TRANSIENT
             ? FailureClassification.EXHAUSTED
@@ -173,7 +187,12 @@ final class AttemptLoop {
     }
     SagaFailure failure =
         SagaFailure.of(
-            failed.step(), failed.cause(), settings.sources().now(), recorded, failed.attempt());
+            failed.step(),
+            failed.cause(),
+            settings.sources().now(),
+            recorded,
+            failed.attempt(),
+            classified.causes());
     return finalOrFailed(trigger, failed.correlation(), failure, failed.cause(), instanceLease);
   }
 
@@ -271,15 +290,15 @@ final class AttemptLoop {
         case Committed committed ->
             span.set(SagaInstrumentation.ATTEMPT_RESULT, "committed")
                 .set(SagaInstrumentation.UNIT_OF_WORK_ID, committed.unitOfWorkId());
-        case Failed failed ->
-            span.set(SagaInstrumentation.ATTEMPT_RESULT, "rolled_back")
-                .set(SagaInstrumentation.STEP_NAME, failed.step())
-                .set(
-                    SagaInstrumentation.FAILURE_CLASSIFICATION,
-                    FailureClassifier.classify(
-                            failed.cause(), trigger.saga().retryPolicyOf(failed.step()))
-                        .name())
-                .fail(failed.cause());
+        case Failed failed -> {
+          ClassifiedFailure classified = classify(trigger, failed);
+          span.set(SagaInstrumentation.ATTEMPT_RESULT, "rolled_back")
+              .set(SagaInstrumentation.STEP_NAME, failed.step())
+              .set(SagaInstrumentation.FAILURE_CLASSIFICATION, classified.classification().name())
+              .set(SagaInstrumentation.FAILURE_CLASSIFICATION_SOURCE, classified.source().name())
+              .set(SagaInstrumentation.FAILURE_DECIDING_TYPE, classified.causes().decidingType())
+              .fail(failed.cause());
+        }
         default -> span.set(SagaInstrumentation.ATTEMPT_RESULT, "not_run");
       }
       return result;
