@@ -19,7 +19,7 @@
       JUnit 5 line is not overridden (G-DEP-01). Spring Modulith is not managed by Boot; 2.1.x is its matching line.
     -->
     <properties>
-        <spring-boot.version>4.1.2</spring-boot.version>
+        <spring-boot.version>4.2.0</spring-boot.version>
         <spring-framework.version>7.0.10</spring-framework.version>
         <spring-modulith.version>2.1.1</spring-modulith.version>
         <spring-data.version>2026.0.2</spring-data.version>

@@ -16,7 +16,7 @@
 
     <!-- Test scope for applications (specs/020-spring-context-tests, DEC-020-01). Versions as in the starter. -->
     <properties>
-        <spring-boot.version>4.1.2</spring-boot.version>
+        <spring-boot.version>4.2.0</spring-boot.version>
         <spring-framework.version>7.0.10</spring-framework.version>
         <spring-modulith.version>2.1.1</spring-modulith.version>
         <spring-data.version>2026.0.2</spring-data.version>
