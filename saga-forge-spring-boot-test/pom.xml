@@ -16,10 +16,10 @@
 
     <!-- Test scope for applications (specs/020-spring-context-tests, DEC-020-01). Versions as in the starter. -->
     <properties>
-        <spring-boot.version>4.1.2</spring-boot.version>
-        <spring-framework.version>7.0.10</spring-framework.version>
-        <spring-modulith.version>2.1.1</spring-modulith.version>
-        <spring-data.version>2026.0.2</spring-data.version>
+        <spring-boot.version>4.2.0</spring-boot.version>
+        <spring-framework.version>7.1.0</spring-framework.version>
+        <spring-modulith.version>2.2.0</spring-modulith.version>
+        <spring-data.version>2026.1.0</spring-data.version>
         <testcontainers.version>2.0.5</testcontainers.version>
         <!-- The SLF4J version of the Spring Boot 4.1 line -->
         <slf4j.version>2.0.20</slf4j.version>
@@ -45,7 +45,7 @@
             <dependency>
                 <groupId>tools.jackson</groupId>
                 <artifactId>jackson-bom</artifactId>
-                <version>3.1.7</version>
+                <version>3.3.0</version>
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
@@ -223,7 +223,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.2.5</version>
+                <version>3.6.1</version>
                 <configuration>
                     <excludedGroups>${saga.excludedTestGroups}</excludedGroups>
                 </configuration>
