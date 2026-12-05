@@ -263,6 +263,7 @@ public final class Diagnostics {
             .with("step", id.stepName())
             .with("command", id.commandType())
             .with("commandId", id.value())
+            .with("keyed", id.keyed() ? "true" : null)
             .toString());
   }
 

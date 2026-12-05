@@ -1,6 +1,7 @@
 package io.github.gkosharovdev.sagaforge.runtime;
 
 import io.github.gkosharovdev.sagaforge.core.command.CommandGateway;
+import io.github.gkosharovdev.sagaforge.core.command.IdempotencyKey;
 import io.github.gkosharovdev.sagaforge.core.command.ScheduledCommandId;
 import io.github.gkosharovdev.sagaforge.core.event.EventPublisher;
 import io.github.gkosharovdev.sagaforge.core.operations.InstanceCounts;
@@ -119,6 +120,21 @@ public final class SagaRuntime implements EventReceiver {
         @Override
         public boolean cancel(ScheduledCommandId id) {
           return started().commandGateway().cancel(id);
+        }
+
+        @Override
+        public void send(Object command, IdempotencyKey key) {
+          started().commandGateway().send(command, key);
+        }
+
+        @Override
+        public ScheduledCommandId schedule(Object command, Instant at, IdempotencyKey key) {
+          return started().commandGateway().schedule(command, at, key);
+        }
+
+        @Override
+        public boolean reschedule(ScheduledCommandId id, Instant at) {
+          return started().commandGateway().reschedule(id, at);
         }
       };
   private final EventPublisher eventPublisher = event -> started().eventPublisher().publish(event);

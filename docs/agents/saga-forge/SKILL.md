@@ -6,7 +6,7 @@ description: Write, change, test and debug Saga Forge sagas (io.github.gkosharov
 # Saga Forge
 
 Saga Forge 0.6.1: Java 21, Spring Boot 4.1, Postgres storage, in-memory transport (no broker). Annotations are in
-`io.github.gkosharovdev.sagaforge.core.annotation`; `CommandGateway`/`CommandId` in `core.command`; `DomainEvents`/
+`io.github.gkosharovdev.sagaforge.core.annotation`; `CommandGateway`/`CommandId`/`IdempotencyKey` in `core.command`; `DomainEvents`/
 `EventPublisher` in `core.event`; `SagaContext` in `core.lifecycle`; `CompensationTrigger` in `core.compensation`;
 `TransientFailure`/`FinalFailure` in `core.failure`; `SagaOperations`/`OperatorRequest`/`RepairResult` in
 `core.operations`; `SagaFixture` in `io.github.gkosharovdev.sagaforge.test`.
@@ -124,6 +124,14 @@ public class OrderProcessingSaga {
 - Schedule a command for later with `commandGateway.schedule(command, instant)` (an `OUTBOX` command); keep the
   returned `ScheduledCommandId`'s `value()` in `SagaContext` and `cancel` it if it must not run: ending the saga does
   not cancel it.
+- From a policy outside a saga (an `@ApplicationModuleListener` or `@TransactionalEventListener` that may run again
+  for one event), send and schedule with a key: `commandGateway.send(command, IdempotencyKey.of("receipt", orderId))`,
+  `schedule(command, at, key)`. An outbox command with the same type and key is stored once while its message is
+  retained (7 days after handling by default); repeats log `saga.command.duplicate` and return normally, and the
+  handler's `commandId.value()` is the same on every delivery. Move or withdraw it by key with
+  `reschedule(ScheduledCommandId.of(Type.class, key), at)` / `cancel(...)`. Don't add business-key deduplication to the
+  handler for such commands; an immediate (non-OUTBOX) keyed command still deduplicates in the handler on
+  `commandId.value()`.
 - With the starter, a saga that needs collaborators is a `@Scope("prototype")` bean; handler hosts are beans.
 - Run as many application instances as needed over one database: one elected relay delivers, the others stand by.
   Tune takeover with `saga-forge.transport.leadership.lease-duration` / `renew-interval` / `check-interval` (30 s / 10 s

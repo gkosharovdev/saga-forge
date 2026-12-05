@@ -2,6 +2,7 @@ package io.github.gkosharovdev.sagaforge.runtime.internal;
 
 import io.github.gkosharovdev.sagaforge.core.command.CommandGateway;
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
+import io.github.gkosharovdev.sagaforge.core.command.IdempotencyKey;
 import io.github.gkosharovdev.sagaforge.core.deadline.DeadlineReached;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaOutcome;
@@ -19,9 +20,12 @@ import io.github.gkosharovdev.sagaforge.runtime.internal.Diagnostics.Correlation
 import io.github.gkosharovdev.sagaforge.runtime.internal.EngineSagaLifecycle.PendingWrite;
 import io.opentelemetry.api.common.Attributes;
 import java.lang.reflect.UndeclaredThrowableException;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -229,6 +233,10 @@ final class UnitOfWork implements BoundUnitOfWork {
   private final List<Recording> recorded = new ArrayList<>();
   private final List<OutgoingCommand> outboxCommands = new ArrayList<>();
   private final List<ScheduledMessage> scheduled = new ArrayList<>();
+
+  /** Keyed command values sent or scheduled in this unit of work (021 research R9). */
+  private final Set<String> claimedKeyed = new HashSet<>();
+
   private final List<String> toCancel = new ArrayList<>();
   private List<String> cancelledDeadlines = List.of();
   private int scheduledCommands;
@@ -481,6 +489,18 @@ final class UnitOfWork implements BoundUnitOfWork {
   }
 
   @Override
+  public CommandId nextKeyedCommandId(Class<?> commandType, IdempotencyKey key) {
+    return commandIds == null
+        ? CommandId.keyed(commandType, key)
+        : commandIds.keyed(commandType, key);
+  }
+
+  @Override
+  public boolean claimKeyed(String value) {
+    return claimedKeyed.add(value);
+  }
+
+  @Override
   public boolean alreadyHandled(CommandId id) {
     return work.alreadyHandled(id);
   }
@@ -511,6 +531,21 @@ final class UnitOfWork implements BoundUnitOfWork {
       return true;
     }
     return settings.outbox().cancel(List.of(messageId)).contains(messageId);
+  }
+
+  @Override
+  public boolean rescheduleScheduled(String messageId, Instant notBefore) {
+    for (int i = 0; i < scheduled.size(); i++) {
+      ScheduledMessage message = scheduled.get(i);
+      if (message.messageId().equals(messageId)) {
+        scheduled.set(
+            i,
+            new ScheduledMessage(
+                messageId, message.kind(), message.payload(), message.commandId(), notBefore));
+        return true;
+      }
+    }
+    return settings.outbox().reschedule(messageId, notBefore);
   }
 
   /** Throws the first reported failure, if any. */

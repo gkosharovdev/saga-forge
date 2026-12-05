@@ -1,11 +1,13 @@
 package io.github.gkosharovdev.sagaforge.runtime.internal;
 
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
+import io.github.gkosharovdev.sagaforge.core.command.IdempotencyKey;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.spi.DomainEventRecorder;
 import io.github.gkosharovdev.sagaforge.core.spi.DomainEventScope;
 import io.github.gkosharovdev.sagaforge.core.spi.OutgoingCommand;
 import io.github.gkosharovdev.sagaforge.core.spi.ScheduledMessage;
+import java.time.Instant;
 import java.util.Optional;
 
 /**
@@ -35,6 +37,22 @@ interface BoundUnitOfWork extends DomainEventRecorder {
   default CommandId nextCommandId(Class<?> commandType) {
     return CommandId.unscoped(commandType.getName());
   }
+
+  /**
+   * The keyed identity of the next command of {@code commandType} sent with {@code key} in this
+   * unit of work ({@code specs/021-sender-command-identity}): {@link CommandId#keyed(Class,
+   * IdempotencyKey)}, and inside a saga step with the step's scope added. The default, for units of
+   * work outside a saga, is the unscoped keyed identity.
+   */
+  default CommandId nextKeyedCommandId(Class<?> commandType, IdempotencyKey key) {
+    return CommandId.keyed(commandType, key);
+  }
+
+  /**
+   * Claims a keyed command value for this unit of work (021 research R9): {@code false} if it was
+   * claimed here before, so a keyed repeat in one unit of work is skipped.
+   */
+  boolean claimKeyed(String value);
 
   /**
    * Whether handling of {@code id} already committed for this unit of work's instance (005 FR-004);
@@ -73,6 +91,15 @@ interface BoundUnitOfWork extends DomainEventRecorder {
    * @return whether a pending message was withdrawn
    */
   boolean cancelScheduled(String messageId);
+
+  /**
+   * Moves the scheduled message {@code messageId} to {@code notBefore}: in this unit of work's
+   * batch if it was scheduled here, else through the outbox in this unit of work's transaction
+   * (021).
+   *
+   * @return whether a pending message was moved
+   */
+  boolean rescheduleScheduled(String messageId, Instant notBefore);
 
   /** The engine unit of work bound to the calling thread, if any; another recorder is not one. */
   static Optional<BoundUnitOfWork> current() {

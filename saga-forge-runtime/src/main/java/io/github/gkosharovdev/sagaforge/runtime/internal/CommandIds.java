@@ -1,6 +1,7 @@
 package io.github.gkosharovdev.sagaforge.runtime.internal;
 
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
+import io.github.gkosharovdev.sagaforge.core.command.IdempotencyKey;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -64,12 +65,34 @@ final class CommandIds {
    * @throws IllegalStateException if no step run has started
    */
   CommandId next(Class<?> commandType) {
+    int ordinal = nextOrdinal(commandType);
+    return CommandId.of(sagaId, step, commandType.getName(), ordinal, occurrence);
+  }
+
+  /**
+   * The keyed identity of the next command of {@code commandType} sent by the current step run with
+   * {@code key} ({@code specs/021-sender-command-identity} D8): the keyed value, scoped to the step
+   * and counted among the step's commands of that type like any other.
+   *
+   * @throws IllegalStateException if no step run has started
+   */
+  CommandId keyed(Class<?> commandType, IdempotencyKey key) {
+    int ordinal = nextOrdinal(commandType);
+    return CommandId.keyed(commandType, key).inStep(sagaId, step, ordinal);
+  }
+
+  /**
+   * Counts one more command of {@code commandType} for the current step run.
+   *
+   * @return its 1-based position among the run's commands of that type
+   * @throws IllegalStateException if no step run has started
+   */
+  private int nextOrdinal(Class<?> commandType) {
     if (step == null) {
       throw new IllegalStateException(
           "No step is running in the unit of work of saga instance " + sagaId);
     }
-    int ordinal = sentPerType.merge(commandType.getName(), 1, Integer::sum);
-    return CommandId.of(sagaId, step, commandType.getName(), ordinal, occurrence);
+    return sentPerType.merge(commandType.getName(), 1, Integer::sum);
   }
 
   /**

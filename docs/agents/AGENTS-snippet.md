@@ -25,6 +25,9 @@ startup error → fix: https://github.com/gkosharovdev/saga-forge/blob/master/do
   `@EventListener`.
 - `SagaContext` values are JSON scalars: store `BigDecimal` as `toPlainString()`, `Instant` as a string.
 - Handlers that call outside systems take a `CommandId` and pass `commandId.value()` as the idempotency key.
+- A policy outside a saga that may run again for one event sends with a key: `commandGateway.send(command,
+  IdempotencyKey.of(...))` or `schedule(command, at, key)`; the outbox command is stored and handled once while retained,
+  and `reschedule`/`cancel` take `ScheduledCommandId.of(Type.class, key)`.
 - Business failures are events handled by a `@StartCompensation` step; undo steps with
   `@SagaCompensation(forStep = "<step method name>")`. A `FinalFailure` compensates only after an earlier unit of work
   of the instance committed; otherwise the saga ends `FAILED`.

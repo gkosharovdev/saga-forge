@@ -1,15 +1,21 @@
 package io.github.gkosharovdev.sagaforge.transport.inmemory.internal;
 
+import io.github.gkosharovdev.sagaforge.core.command.CommandId;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
+import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
 import io.github.gkosharovdev.sagaforge.core.spi.OutgoingCommand;
 import io.github.gkosharovdev.sagaforge.core.spi.OutgoingMessages;
 import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageKind;
+import io.github.gkosharovdev.sagaforge.core.spi.store.MessageStore;
 import io.github.gkosharovdev.sagaforge.core.spi.store.NewMessage;
+import java.lang.System.Logger;
+import java.lang.System.Logger.Level;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -19,9 +25,57 @@ import java.util.UUID;
 final class LogAppender {
 
   private final OrderingKeys orderingKeys;
+  private final Logger logger;
+  private final TransportInstrumentation instrumentation;
 
-  LogAppender(DomainTypes domainTypes) {
+  LogAppender(DomainTypes domainTypes, Logger logger, TransportInstrumentation instrumentation) {
     this.orderingKeys = new OrderingKeys(domainTypes);
+    this.logger = logger;
+    this.instrumentation = instrumentation;
+  }
+
+  /**
+   * Appends {@code entries} in {@code tx} ({@code specs/021-sender-command-identity}
+   * contracts/message-store-append-if-absent.md "The appender's split"): entries whose {@code
+   * CommandId} is keyed through {@link MessageStore#appendIfAbsent}, the others through {@link
+   * MessageStore#append}, as before. Each keyed entry the store already holds is reported ({@code
+   * saga.command.duplicate}, {@code saga_forge.command.duplicates}) and not stored. Both appends
+   * run in {@code tx}, so a rollback removes both.
+   */
+  void append(MessageStore store, LocalTransaction tx, List<NewMessage> entries) {
+    List<NewMessage> unkeyed = new ArrayList<>(entries.size());
+    List<NewMessage> keyed = new ArrayList<>();
+    for (NewMessage entry : entries) {
+      (isKeyed(entry) ? keyed : unkeyed).add(entry);
+    }
+    if (!unkeyed.isEmpty()) {
+      store.append(tx, unkeyed);
+    }
+    if (keyed.isEmpty()) {
+      return;
+    }
+    Set<String> skipped = store.appendIfAbsent(tx, keyed);
+    for (NewMessage entry : keyed) {
+      if (skipped.contains(entry.messageId())) {
+        reportDuplicate(entry.commandId());
+      }
+    }
+  }
+
+  private static boolean isKeyed(NewMessage entry) {
+    return entry.commandId() != null && entry.commandId().keyed();
+  }
+
+  private void reportDuplicate(CommandId id) {
+    logger.log(
+        Level.INFO,
+        () ->
+            "saga.command.duplicate commandType="
+                + id.commandType()
+                + " commandId="
+                + id.value()
+                + (id.sagaScoped() ? " sagaId=" + id.sagaId() : ""));
+    instrumentation.commandDuplicate(id.commandType());
   }
 
   /**

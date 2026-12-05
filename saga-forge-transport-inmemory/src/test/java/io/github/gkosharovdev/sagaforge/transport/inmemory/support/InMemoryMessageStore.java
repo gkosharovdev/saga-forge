@@ -20,8 +20,10 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -71,6 +73,16 @@ public final class InMemoryMessageStore implements MessageStore {
   private volatile boolean leasingPaused;
   private final Map<String, RuntimeException> appendFailures = new ConcurrentHashMap<>();
 
+  /** Ids appended with a due time (021: only these can be rescheduled). */
+  private final Set<String> scheduledIds = ConcurrentHashMap.newKeySet();
+
+  /**
+   * Ids an open transaction appended through {@link #appendIfAbsent}, with that transaction's
+   * scope: another transaction appending one of them waits until it ends, as a database's unique
+   * index makes it wait on the row.
+   */
+  private final Map<String, Scope> reserved = new HashMap<>();
+
   @Override
   public void append(LocalTransaction tx, List<NewMessage> entries) {
     injected(Operation.APPEND);
@@ -88,6 +100,9 @@ public final class InMemoryMessageStore implements MessageStore {
           throw new DuplicateMessageException(entry.messageId());
         }
         pending.add(StoredMessage.appended(positions.incrementAndGet(), entry));
+        if (entry.isScheduled()) {
+          scheduledIds.add(entry.messageId());
+        }
       }
     }
     scope(tx)
@@ -315,6 +330,107 @@ public final class InMemoryMessageStore implements MessageStore {
           }
         });
     return Set.copyOf(cancelled);
+  }
+
+  @Override
+  public Set<String> appendIfAbsent(LocalTransaction tx, List<NewMessage> entries) {
+    injected(Operation.APPEND);
+    for (NewMessage entry : entries) {
+      RuntimeException failure = appendFailures.remove(entry.payloadType());
+      if (failure != null) {
+        throw failure;
+      }
+    }
+    Scope scope = scope(tx);
+    List<StoredMessage> pending = new ArrayList<>();
+    Set<String> skipped = new LinkedHashSet<>();
+    synchronized (this) {
+      for (NewMessage entry : entries) {
+        String id = entry.messageId();
+        awaitReservation(id, scope);
+        if (messages.containsKey(id) || reserved.containsKey(id)) {
+          skipped.add(id);
+          continue;
+        }
+        reserved.put(id, scope);
+        pending.add(StoredMessage.appended(positions.incrementAndGet(), entry));
+        if (entry.isScheduled()) {
+          scheduledIds.add(id);
+        }
+      }
+    }
+    if (!pending.isEmpty()) {
+      scope.onCommit(
+          () -> {
+            synchronized (this) {
+              for (StoredMessage message : pending) {
+                messages.put(message.messageId(), message);
+              }
+              sortByPosition();
+            }
+          });
+      scope.onEnd(
+          () -> {
+            synchronized (this) {
+              for (StoredMessage message : pending) {
+                reserved.remove(message.messageId());
+              }
+              notifyAll();
+            }
+          });
+    }
+    return Set.copyOf(skipped);
+  }
+
+  /**
+   * Waits, holding nothing but the monitor's wait set, while another transaction holds {@code id}.
+   */
+  private void awaitReservation(String id, Scope scope) {
+    while (reserved.containsKey(id) && reserved.get(id) != scope) {
+      try {
+        wait();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException("interrupted while waiting for message " + id, e);
+      }
+    }
+  }
+
+  @Override
+  public boolean reschedule(LocalTransaction tx, String messageId, Instant notBefore, Instant at) {
+    Scope scope = scope(tx);
+    synchronized (this) {
+      if (!reschedulable(messages.get(messageId), at)) {
+        return false;
+      }
+    }
+    scope.onCommit(
+        () -> {
+          synchronized (this) {
+            StoredMessage message = messages.get(messageId);
+            if (reschedulable(message, at)) {
+              messages.put(
+                  messageId,
+                  with(
+                      message,
+                      MessageStatus.UNCONSUMED,
+                      message.attempts(),
+                      notBefore,
+                      message.lastFailure(),
+                      message.leasedBy(),
+                      message.leasedUntil(),
+                      null,
+                      null));
+            }
+          }
+        });
+    return true;
+  }
+
+  private boolean reschedulable(StoredMessage message, Instant at) {
+    return cancellable(message, at)
+        && scheduledIds.contains(message.messageId())
+        && message.attempts() == 0;
   }
 
   private static boolean cancellable(StoredMessage message, Instant at) {

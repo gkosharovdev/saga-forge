@@ -19,6 +19,22 @@ public record ScheduledCommandId(String value) {
     }
   }
 
+  /**
+   * The handle of a command scheduled with {@link CommandGateway#schedule(Object,
+   * java.time.Instant, IdempotencyKey)}, computed from its type and key, so a sender can
+   * {@linkplain CommandGateway#reschedule(ScheduledCommandId, java.time.Instant) reschedule} or
+   * {@linkplain CommandGateway#cancel(ScheduledCommandId) cancel} it without keeping the returned
+   * handle ({@code specs/021-sender-command-identity}).
+   *
+   * @param commandType the command's class; non-null
+   * @param key the key it was scheduled with; non-null
+   * @return a handle whose value is {@code CommandId.keyed(commandType, key).value()}
+   * @throws IllegalArgumentException if an argument is {@code null}
+   */
+  public static ScheduledCommandId of(Class<?> commandType, IdempotencyKey key) {
+    return new ScheduledCommandId(CommandId.keyed(commandType, key).value());
+  }
+
   @Override
   public String toString() {
     return value;

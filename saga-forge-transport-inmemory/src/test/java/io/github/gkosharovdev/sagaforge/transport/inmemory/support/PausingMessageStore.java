@@ -212,4 +212,14 @@ public final class PausingMessageStore implements MessageStore {
   public Set<String> cancel(LocalTransaction tx, Collection<String> messageIds, Instant at) {
     return delegate.cancel(tx, messageIds, at);
   }
+
+  @Override
+  public Set<String> appendIfAbsent(LocalTransaction tx, List<NewMessage> entries) {
+    return delegate.appendIfAbsent(tx, entries);
+  }
+
+  @Override
+  public boolean reschedule(LocalTransaction tx, String messageId, Instant notBefore, Instant at) {
+    return delegate.reschedule(tx, messageId, notBefore, at);
+  }
 }

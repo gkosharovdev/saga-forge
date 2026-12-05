@@ -120,6 +120,33 @@ public class PostgresMessageStore implements MessageStore {
     insert(tx, List.of(entry), externalRef, false);
   }
 
+  /**
+   * Appends {@code entry} as {@link #appendDeliveryRecord} does, unless a message with its id is
+   * already in the store ({@code specs/021-sender-command-identity} research R11).
+   *
+   * @param externalRef the registry's publication identity; non-blank
+   * @return whether the record was appended
+   */
+  public boolean appendDeliveryRecordIfAbsent(
+      LocalTransaction tx, NewMessage entry, String externalRef) {
+    if (externalRef == null || externalRef.isBlank()) {
+      throw new IllegalArgumentException("externalRef must not be blank");
+    }
+    return insertIfAbsent(tx, List.of(entry), externalRef, false).isEmpty();
+  }
+
+  @Override
+  public Set<String> appendIfAbsent(LocalTransaction tx, List<NewMessage> entries) {
+    return insertIfAbsent(tx, entries, null, true);
+  }
+
+  private static final String INSERT_SQL =
+      "INSERT INTO saga_message_store (message_id, kind, payload_type, payload, command_id, ordering_key,"
+          + " source_saga_type, source_saga_id, recorded_at, status, attempts, next_attempt_at, external_ref,"
+          + " trace_context, not_before, metadata)"
+          + " VALUES (?, ?, ?, CAST(? AS JSONB), CAST(? AS JSONB), ?, ?, ?, ?, 'UNCONSUMED', 0, ?, ?,"
+          + " CAST(? AS JSONB), ?, CAST(? AS JSONB))";
+
   private void insert(
       LocalTransaction tx, List<NewMessage> entries, String externalRef, boolean withPayload) {
     if (tx == null) {
@@ -128,39 +155,10 @@ public class PostgresMessageStore implements MessageStore {
     if (entries.isEmpty()) {
       return;
     }
-    Connection connection =
-        tx.resource(Connection.class)
-            .orElseThrow(
-                () ->
-                    new IllegalStateException(
-                        "The active transaction has no java.sql.Connection resource; PostgresMessageStore cannot join it"));
-    String sql =
-        "INSERT INTO saga_message_store (message_id, kind, payload_type, payload, command_id, ordering_key,"
-            + " source_saga_type, source_saga_id, recorded_at, status, attempts, next_attempt_at, external_ref,"
-            + " trace_context, not_before, metadata)"
-            + " VALUES (?, ?, ?, CAST(? AS JSONB), CAST(? AS JSONB), ?, ?, ?, ?, 'UNCONSUMED', 0, ?, ?,"
-            + " CAST(? AS JSONB), ?, CAST(? AS JSONB))";
-    try (PreparedStatement statement = connection.prepareStatement(sql)) {
+    Connection connection = connectionOf(tx);
+    try (PreparedStatement statement = connection.prepareStatement(INSERT_SQL)) {
       for (NewMessage entry : entries) {
-        statement.setString(1, entry.messageId());
-        statement.setString(2, entry.kind().name());
-        statement.setString(3, entry.payloadType());
-        statement.setString(4, withPayload ? PayloadCodec.encode(entry.payload()) : null);
-        statement.setString(
-            5, entry.commandId() == null ? null : PayloadCodec.encodeCommandId(entry.commandId()));
-        statement.setString(6, entry.orderingKey());
-        statement.setString(7, entry.sourceSagaType());
-        statement.setString(8, entry.sourceSagaId());
-        statement.setObject(9, utc(entry.recordedAt()));
-        statement.setObject(10, utc(entry.isScheduled() ? entry.notBefore() : entry.recordedAt()));
-        statement.setString(11, externalRef);
-        statement.setString(
-            12,
-            entry.traceContext().isEmpty()
-                ? null
-                : JsonCodec.encodeObject("trace_context", entry.traceContext()));
-        statement.setObject(13, entry.isScheduled() ? utc(entry.notBefore()) : null);
-        statement.setString(14, JsonCodec.encodeMetadata(entry.metadata()));
+        bind(statement, entry, externalRef, withPayload);
         statement.addBatch();
       }
       statement.executeBatch();
@@ -174,6 +172,74 @@ public class PostgresMessageStore implements MessageStore {
       tx.setRollbackOnly();
       throw e;
     }
+  }
+
+  /**
+   * One statement per entry, not a batch: whether a row came back tells an inserted entry from a
+   * skipped one, which a batch rewritten by the driver ({@code reWriteBatchedInserts}) cannot.
+   */
+  private Set<String> insertIfAbsent(
+      LocalTransaction tx, List<NewMessage> entries, String externalRef, boolean withPayload) {
+    if (tx == null) {
+      throw new IllegalArgumentException("tx must not be null");
+    }
+    if (entries.isEmpty()) {
+      return Set.of();
+    }
+    Connection connection = connectionOf(tx);
+    Set<String> skipped = new java.util.LinkedHashSet<>();
+    try (PreparedStatement statement =
+        connection.prepareStatement(
+            INSERT_SQL + " ON CONFLICT (message_id) DO NOTHING RETURNING message_id")) {
+      for (NewMessage entry : entries) {
+        bind(statement, entry, externalRef, withPayload);
+        try (ResultSet inserted = statement.executeQuery()) {
+          if (!inserted.next()) {
+            skipped.add(entry.messageId());
+          }
+        }
+      }
+      return Set.copyOf(skipped);
+    } catch (SQLException e) {
+      tx.setRollbackOnly();
+      throw new UncheckedSqlException(
+          "could not append " + entries.size() + " message(s) if absent", e);
+    } catch (RuntimeException e) {
+      tx.setRollbackOnly();
+      throw e;
+    }
+  }
+
+  private static void bind(
+      PreparedStatement statement, NewMessage entry, String externalRef, boolean withPayload)
+      throws SQLException {
+    statement.setString(1, entry.messageId());
+    statement.setString(2, entry.kind().name());
+    statement.setString(3, entry.payloadType());
+    statement.setString(4, withPayload ? PayloadCodec.encode(entry.payload()) : null);
+    statement.setString(
+        5, entry.commandId() == null ? null : PayloadCodec.encodeCommandId(entry.commandId()));
+    statement.setString(6, entry.orderingKey());
+    statement.setString(7, entry.sourceSagaType());
+    statement.setString(8, entry.sourceSagaId());
+    statement.setObject(9, utc(entry.recordedAt()));
+    statement.setObject(10, utc(entry.isScheduled() ? entry.notBefore() : entry.recordedAt()));
+    statement.setString(11, externalRef);
+    statement.setString(
+        12,
+        entry.traceContext().isEmpty()
+            ? null
+            : JsonCodec.encodeObject("trace_context", entry.traceContext()));
+    statement.setObject(13, entry.isScheduled() ? utc(entry.notBefore()) : null);
+    statement.setString(14, JsonCodec.encodeMetadata(entry.metadata()));
+  }
+
+  private static Connection connectionOf(LocalTransaction tx) {
+    return tx.resource(Connection.class)
+        .orElseThrow(
+            () ->
+                new IllegalStateException(
+                    "The active transaction has no java.sql.Connection resource; PostgresMessageStore cannot join it"));
   }
 
   /**
@@ -239,6 +305,32 @@ public class PostgresMessageStore implements MessageStore {
     } catch (SQLException e) {
       tx.setRollbackOnly();
       throw new UncheckedSqlException("could not cancel " + messageIds.size() + " message(s)", e);
+    } catch (RuntimeException e) {
+      tx.setRollbackOnly();
+      throw e;
+    }
+  }
+
+  @Override
+  public boolean reschedule(LocalTransaction tx, String messageId, Instant notBefore, Instant at) {
+    if (tx == null) {
+      throw new IllegalArgumentException("tx must not be null");
+    }
+    Connection connection = connectionOf(tx);
+    try (PreparedStatement statement =
+        connection.prepareStatement(
+            "UPDATE saga_message_store SET not_before = ?, next_attempt_at = ?"
+                + " WHERE message_id = ? AND status = 'UNCONSUMED'"
+                + " AND (leased_until IS NULL OR leased_until <= ?)"
+                + " AND not_before IS NOT NULL AND attempts = 0")) {
+      statement.setObject(1, utc(notBefore));
+      statement.setObject(2, utc(notBefore));
+      statement.setString(3, messageId);
+      statement.setObject(4, utc(at));
+      return statement.executeUpdate() == 1;
+    } catch (SQLException e) {
+      tx.setRollbackOnly();
+      throw new UncheckedSqlException("could not reschedule message " + messageId, e);
     } catch (RuntimeException e) {
       tx.setRollbackOnly();
       throw e;

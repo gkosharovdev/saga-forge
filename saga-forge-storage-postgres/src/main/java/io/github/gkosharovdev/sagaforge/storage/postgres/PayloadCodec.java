@@ -71,6 +71,9 @@ final class PayloadCodec {
     fields.put("ordinal", id.ordinal());
     fields.put("value", id.value());
     fields.put("sagaScoped", id.sagaScoped());
+    if (id.keyed()) {
+      fields.put("keyed", true); // 021; absent means false, so unkeyed JSON stays as before
+    }
     return MAPPER.writeValueAsString(fields);
   }
 
@@ -82,7 +85,8 @@ final class PayloadCodec {
         (String) fields.get("commandType"),
         ((Number) fields.get("ordinal")).intValue(),
         (String) fields.get("value"),
-        (Boolean) fields.get("sagaScoped"));
+        (Boolean) fields.get("sagaScoped"),
+        Boolean.TRUE.equals(fields.get("keyed")));
   }
 
   static String encodeFailure(DeliveryFailure failure) {

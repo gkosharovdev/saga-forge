@@ -80,6 +80,8 @@ final class SagaInstrumentation {
       AttributeKey.stringKey("saga_forge.command.delivery");
   static final AttributeKey<String> COMMAND_RESULT =
       AttributeKey.stringKey("saga_forge.command.result");
+  static final AttributeKey<Boolean> COMMAND_KEYED =
+      AttributeKey.booleanKey("saga_forge.command.keyed");
   static final AttributeKey<String> COMPENSATION_STATUS =
       AttributeKey.stringKey("saga_forge.compensation.status");
   static final AttributeKey<String> COMPENSATION_TRIGGER =
