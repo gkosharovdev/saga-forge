@@ -8,7 +8,7 @@
 [![Java](https://img.shields.io/badge/Java-21-orange)](https://openjdk.org/projects/jdk/21/)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1-6DB33F)](saga-forge-spring-boot-starter/README.md)
 [![OpenTelemetry](https://img.shields.io/badge/OpenTelemetry-instrumented-425CC7)](#observability)
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/gkosharovdev/saga-forge/badge)](https://securityscorecards.dev/viewer/?uri=github.com/gkosharovdev/saga-forge)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/gkosharovdev/saga-forge/badge)](https://scorecard.dev/viewer/?uri=github.com/gkosharovdev/saga-forge)
 
 Declarative, DDD-native saga orchestration for Spring applications.
 
