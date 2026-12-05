@@ -156,8 +156,8 @@ class CommandFailureFeedbackTest {
   }
 
   @Test
-  @DisplayName("a command sent outside a saga is set aside as before, with no report")
-  void unscopedNotReported() {
+  @DisplayName("022 F1: a command sent outside a saga is reported too, and set aside")
+  void unscopedReported() {
     startWith(
         command -> {
           throw ((Refund) command).paymentId().equals("final")
@@ -172,7 +172,13 @@ class CommandFailureFeedbackTest {
     assertThat(awaitSetAside(exhaustedId).setAsideReason()).isEqualTo("MAX_ATTEMPTS");
     assertThat(message(finalId).attempts()).isEqualTo(1);
     assertThat(message(exhaustedId).attempts()).isEqualTo(MAX_ATTEMPTS);
-    assertThat(commands.reports()).isEmpty();
+    assertThat(commands.reports())
+        .hasSize(2)
+        .allSatisfy(report -> assertThat(report.sagaScoped()).isFalse())
+        .extracting(report -> report.classification())
+        .containsExactlyInAnyOrder(
+            io.github.gkosharovdev.sagaforge.core.failure.FailureClassification.FINAL,
+            io.github.gkosharovdev.sagaforge.core.failure.FailureClassification.EXHAUSTED);
   }
 
   @Test

@@ -58,7 +58,11 @@ production. The startup log shows one line: `saga.testMode storage=in-memory del
 - Units of work during delivery run in their own transactions; they never join the caller's.
 - A call that keeps producing messages stops after 10,000 deliveries with an `IllegalStateException` naming the last
   one.
-- A failing outbox command is redelivered at once, up to `saga-forge.transport.max-attempts`, with no backoff wait.
+- A failing outbox command is redelivered at once, up to `saga-forge.transport.max-attempts`, with no backoff wait; a
+  command type's own `@Command(retry = @RetryPolicy(...))` budget applies, its waits advancing the clock. Per-type
+  `saga-forge.transport.commands[...]` overrides are not applied in test mode.
+- Failures are classified as in production: by the context's `FailureClassifier` beans and
+  `saga-forge.failures.final-types`/`transient-types`, then the markers.
 - Saga Forge transactions are serialised across threads; a wait of more than 10 seconds fails, naming both threads.
 
 ## Time
@@ -71,7 +75,9 @@ clock. Application code that injects the primary `Clock` follows it too.
 
 `sagas.whenInvoking(() -> service.call(...))` runs the call and returns the usual `Then`; `sagas.instance(type,
 associationValue)` reads one instance (it fails when several match); `sagas.operations()` gives `SagaOperations`.
-`expectCommandSetAside(type, classification)` sees an outbox command sent outside a saga that was given up for good.
+`expectCommandSetAside(type, classification)` sees an outbox command sent outside a saga that was given up for good;
+`expectCommandFailed(type[, classification])` and `expectNoCommandFailed()` see the `CommandFailed` event it is
+announced with, which the application's `@EventListener`s also receive (`saga-forge.command-failed-events.enabled`).
 `aggregate(...)` and `givenAggregates(...)` are not available: the application's repositories hold its aggregates.
 
 ## Reset

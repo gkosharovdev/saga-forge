@@ -27,6 +27,15 @@ Further constraints of the model:
   thread's is captured instead (G-019-04); metadata is stored and shown in the `sagas` endpoint unredacted, so keep
   secrets and personal data out of it (G-019-06).
 
+- **Failure classification** (see [Failure classification](failure-classification.md)): a hand-assembled host
+  passes classifiers to the runtime and the transport separately, so the two can disagree; the starter passes one
+  composition to both (G-022-01). `CommandFailed` carries no process metadata, so a command sent without a key can be
+  told apart only by its type and id (G-022-02). Spring Framework's own `@Retryable` and `@ConcurrencyLimit` have no
+  adapter: their rejections are unclassified unless you list them (G-022-03). An `Outbox` bean that is also another
+  Saga Forge SPI than the `EventDispatcher` fails startup (G-022-04). A command budget's `retryOn` is set on the
+  annotation only, not by property (G-022-05). The fixture and Spring context tests apply a command's declared
+  `retry`, not the `saga-forge.transport.commands[...]` override (G-022-08).
+
 - **Keyed commands** (see [Commands from policies](policies.md)): a key is used only while its message is retained;
   after the retention sweep removed it, the same key stores a new command (G-021-03). A repeat is dropped without
   comparing payloads, so a rerun with a different command under the same key keeps the first (G-021-01). An

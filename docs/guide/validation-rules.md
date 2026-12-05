@@ -83,6 +83,7 @@ R19 violations (after `has an invalid retry policy: `):
 | R17 | `@AggregateSaver method {m} in {H} must take exactly one @Aggregate-typed parameter` | Wrong saver signature. | `@AggregateSaver void save(Order order)`. |
 | R18 | `Aggregate {A} has more than one @AggregateLoader: {H1.m}, {H2.m}` (or `@AggregateSaver`) | Two loaders (or savers) for one aggregate. | Keep one of each per aggregate type. |
 | R23 | `Command {C} is delivered through the outbox but has no @CommandHandler` | An `@Command(delivery = OUTBOX)` type no registered class handles. | Add a handler, make sure its class is in the scanned packages (or a `SagaModelContributor`), or use `IN_UNIT_OF_WORK`. In `SagaFixture` record mode, `register(HandlerClass.class)`. |
+| R34 | `Command {C} has an invalid retry budget (R34): {violation}` | `@Command(retry = ...)` holds more than one `@RetryPolicy` (`retry holds at most one @RetryPolicy, found n`), is on a command that is not `OUTBOX` (`retry is allowed only for outbox commands (delivery = OUTBOX)`), or breaks one of R19's value checks (the total-backoff limit and the `maxAttempts = 1` defaults rule do not apply). | Keep one policy, on an `OUTBOX` command, with valid values. See [Failure classification](failure-classification.md). |
 | R33 | `@CommandHandler method {m} in {H} must declare at most one SagaMetadata parameter, found {n}` | A handler takes `SagaMetadata` twice. | Take it once, beside the command and an optional `CommandId`. |
 
 ## Vocabularies of markers
@@ -149,6 +150,11 @@ Reported by the starter's failure analyzers with a *Description* and an *Action*
 | `Saga model class {C} found in package {p} cannot be loaded: ...` | Fix the class's dependencies, or narrow `saga-forge.scan-packages`. |
 | `saga-forge.scan-packages contains '{x}', which is not a Java package name.` | List package names like `com.example.orders`. |
 | `saga-forge.runtime.max-total-retry-backoff must be a positive duration, but is {x}.` | Use a positive duration such as `30s`. |
+| `saga-forge.transport.commands[{x}] names no outbox command of the saga model.` | Use the fully qualified class name of a registered `@Command(delivery = OUTBOX)` type. |
+| `{T} is listed in both saga-forge.failures.final-types and saga-forge.failures.transient-types.` | List each exception type in one of the two properties. |
+| `saga-forge.failures.final-types[n] names {x}, which is not a class on the class path.` (or `... which is not a Throwable.`, `... an Error; an Error is never retried nor classified.`) | List fully qualified names of `RuntimeException` or checked exception types. |
+| `Bean '{b}' hosts @CommandHandler methods of {H} but is a {proxy} (an interface-based proxy implementing [...]).` | Use class-based proxies (`spring.aop.proxy-target-class=true`, Spring Boot's default) or remove the interface-based proxy from this bean. |
+| `Bean '{b}' implements Outbox and {SPI}.` | The bean is declared (its `@Bean` method's return type, or its class) as an `Outbox` and another Saga Forge SPI. Register the outbox as a bean of its own, or declare the method's return type as `Outbox`. |
 
 ## Errors while running
 

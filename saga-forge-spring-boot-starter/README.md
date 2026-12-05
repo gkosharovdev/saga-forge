@@ -231,7 +231,7 @@ unconsumed message. `CANCELLED` counts deadlines and scheduled commands cancelle
     "leader": { "holderId": "7f3c…", "holderHost": "orders-1", "fencingToken": 12,
                 "acquiredAt": "2026-11-26T09:00:00Z", "expiresAt": "2026-11-26T09:12:30Z" } },
   "metadata": { "accessor": "mdc", "mdcKeys": ["correlationId"] },
-  "schema": { "mode": "migrate", "version": "V6 (process metadata)", "check": "PASSED", "failures": 0, "warnings": 0 } }
+  "schema": { "mode": "migrate", "version": "V7 (failure causes)", "check": "PASSED", "failures": 0, "warnings": 0 } }
 ```
 
 With Postgres storage, `schema` shows the `initialize-schema` mode, the version in Saga Forge's history and the
@@ -341,10 +341,15 @@ instance delivers.
 | `saga-forge.runtime.max-total-retry-backoff` | `30s` | Longest total wait a step's `@RetryPolicy` may add up to; a longer policy fails startup. |
 | `saga-forge.jmolecules.enabled` | `true` | Whether jMolecules' aggregate, event, command and command handler markers are recognised when `saga-forge-jmolecules` is on the class path. |
 | `saga-forge.outcome-events.enabled` | `true` | Whether a saga that ends records an outcome event (`SagaCompleted`, `SagaFailed` or `SagaCompensated`) with its last unit of work. |
+| `saga-forge.command-failed-events.enabled` | `true` | Whether an outbox command sent outside any saga that fails for good is announced as a `CommandFailed` event, in the transaction that sets it aside. |
+| `saga-forge.failures.final-types` | (none) | Exception class names classified final wherever they appear in a failure's cause chain (subclasses included): an outbox command is not retried, a step's `@RetryPolicy` stops. Each must be a `Throwable` that is not an `Error`; a type may not be in both lists. |
+| `saga-forge.failures.transient-types` | (none) | Exception class names classified transient: retried by the transport's or the step's budget. |
+| `saga-forge.failures.resilience4j.enabled` | `true` | Whether Resilience4j's `CallNotPermittedException` and `BulkheadFullException` are classified transient when `resilience4j-core` is on the class path. |
 | `saga-forge.application-events.mode` | `in-transaction` | `in-transaction`: recorded events, and events published through `EventPublisher`, are published as Spring application events inside the transaction. `after-delivery` (deprecated, refused while the inbound route is on): published when the transport delivers them, after the commit. `none`: not published. |
 | `saga-forge.application-events.inbound.enabled` | `true` | Whether events published through Spring's `ApplicationEventPublisher` (also Spring Data `@DomainEvents`) whose type a saga has a step for are stored for sagas, in the publishing transaction. |
 | `saga-forge.transport.workers` | `4` | Delivery threads; messages of one aggregate always use the same one. |
 | `saga-forge.transport.max-attempts` | `10` | Failed deliveries before a message is set aside for an operator. |
+| `saga-forge.transport.commands` | (none) | Per outbox command type (keyed by class name): `max-attempts`, `initial-backoff`, `multiplier`, `max-backoff`. Each set value beats the type's `@Command(retry = @RetryPolicy(...))`, which beats the global settings. A key that names no outbox command of the model fails startup. |
 | `saga-forge.transport.initial-backoff` | `1s` | Wait after a message's first failed delivery, doubled per further failure. |
 | `saga-forge.transport.max-backoff` | `1m` | Longest wait between delivery attempts. |
 | `saga-forge.transport.lease-duration` | `5m` | How long a leased message is reserved for this instance before another may take it. |
@@ -452,6 +457,24 @@ saga-forge.storage.postgres.initialize-schema=validate
 saga-forge.enabled=false
 ```
 
+### Failure classification and Resilience4j
+
+Every failure of a step or an outbox command is classified once, in this order: an `Error` is never retried; then the
+`FailureClassifier` beans and `saga-forge.failures.*`, first verdict wins (the property's type lists first, then the
+beans in `@Order`, Resilience4j's adapter last); then the `TransientFailure`/`FinalFailure` markers; then a step's
+`retryOn`. The same composition reaches the runtime and the transport. Define a `FailureClassifiers` bean to replace
+the whole composition.
+
+```properties
+saga-forge.failures.final-types=com.example.billing.CreditRejected
+saga-forge.transport.commands[com.example.billing.ChargeCard].max-attempts=3
+```
+
+Resilience4j's annotations work on a `@CommandHandler` bean that is proxied by class (Spring Boot's default). An
+interface-based (JDK) proxy of a handler bean fails startup, naming the bean: set
+`spring.aop.proxy-target-class=true` or remove the interface proxy. See the guide's recipe "Resilience4j inside a
+command handler".
+
 ## Optional dependencies
 
 The starter declares these as optional; add them to use the feature:
@@ -465,6 +488,11 @@ The starter declares these as optional; add them to use the feature:
 
 - **Saga beans are prototype-scoped.** A saga object is created for every unit of work. Declare a saga as a bean only
   to inject collaborators, and give it `@Scope("prototype")`. A singleton saga bean fails startup.
+- **One bean, one outbox role.** With `saga-forge.application-events.mode=in-transaction` (the default) the starter
+  wraps every `Outbox` bean to publish recorded events to Spring. A bean registered as both the `Outbox` and the
+  `EventDispatcher` (its `@Bean` method returns a type that is both) stays the dispatcher; one registered as an
+  `Outbox` only stays an outbox only, whatever its object implements; a bean registered as an `Outbox` and any other
+  Saga Forge SPI (a `MessageStore`, say) fails startup: register the outbox as a bean of its own.
 - **A plain `@EventListener` runs inside the saga's unit of work.** It sees the event before the commit, and its
   failure rolls the unit of work back. Listeners in other modules should use `@ApplicationModuleListener` or
   `@TransactionalEventListener`.

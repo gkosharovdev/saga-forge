@@ -17,6 +17,7 @@ public class PaymentProvider {
   private final Map<String, String> refundsByKey = new LinkedHashMap<>();
   private final Map<String, BigDecimal> refunded = new LinkedHashMap<>();
   private int timeoutsLeft;
+  private boolean declining;
 
   /**
    * Charges {@code amount} once per {@code idempotencyKey}.
@@ -24,8 +25,12 @@ public class PaymentProvider {
    * @return the payment id, the same for every call with the same key
    * @throws PaymentGatewayTimeoutException if a timeout was {@linkplain #timeOutNext(int)
    *     scripted}; the charge was taken before the answer was lost
+   * @throws PaymentDeclinedException if {@linkplain #decline() declining}; nothing is charged
    */
   public String charge(String idempotencyKey, BigDecimal amount) {
+    if (declining) {
+      throw new PaymentDeclinedException("payment declined for key " + idempotencyKey);
+    }
     String paymentId = paymentsByKey.computeIfAbsent(idempotencyKey, key -> "payment-" + key);
     amounts.putIfAbsent(paymentId, amount);
     if (timeoutsLeft > 0) {
@@ -39,6 +44,11 @@ public class PaymentProvider {
   /** Makes the next {@code calls} charges time out after charging. */
   public void timeOutNext(int calls) {
     this.timeoutsLeft = calls;
+  }
+
+  /** Makes every later charge fail with {@link PaymentDeclinedException}. */
+  public void decline() {
+    this.declining = true;
   }
 
   /** The amount charged per payment id. */

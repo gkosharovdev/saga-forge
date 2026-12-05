@@ -1170,7 +1170,8 @@ was kept out of the library are in `.specify/memory/roadmap.md`:
 11. 021 sender-supplied command identity: idempotency keys for `send` and keyed `schedule` (G-ADOPT-06, G-ADOPT-09) -
     done 2026-12-05 (`specs/021-sender-command-identity`)
 12. 022 failure policy for outbox commands: classification by exception type, per-command retry budget, failure
-    reports (cause types, non-saga commands), Resilience4j interplay (G-ADOPT-08, G-ADOPT-10 to G-ADOPT-13)
+    reports (cause types, non-saga commands), Resilience4j interplay (G-ADOPT-08, G-ADOPT-10 to G-ADOPT-13) - done
+    2026-12-05 (`specs/022-outbox-failure-policy`)
 13. 015b retry a failed saga from its failed step (G-015-01), moved after 022: booking-service does not need it
 
 Added 2026-12-02 from booking-service's 060 migration (G-ADOPT-14 to G-ADOPT-17): patch 0.6.1 for the model collector
@@ -1454,7 +1455,7 @@ Gaps found by the first migration attempt. Feature briefs and the verdict on eac
   rethrows an application exception that implements `FinalFailure` with the domain exception as its cause. The same
   reasoning as 016: a pure domain should not need Saga Forge types.
 - **Origin**: booking-service 0.5.0 assessment SF-14 (2026-11-27).
-- **Status**: open, roadmap 022 (failure policy for outbox commands).
+- **Status**: closed by `specs/022-outbox-failure-policy` (2026-12-05): core `FailureClassifier`/`FailureClassifiers`, consulted before the markers and composed like `DomainTypes`; `ExceptionTypeClassifier` and the starter property `saga-forge.failures.final-types`/`transient-types` plus `FailureClassifier` beans; one classification for steps and the relay (Property 52). The jMolecules example lists its `PaymentDeclined` as final with no Saga Forge type. Was: open, roadmap 022 (failure policy for outbox commands).
 
 ### G-ADOPT-09: Scheduled commands cannot be keyed by the sender
 - **Description**: `CommandGateway.schedule(command, Instant)` returns a generated `ScheduledCommandId`; there is no
@@ -1470,7 +1471,7 @@ Gaps found by the first migration attempt. Feature briefs and the verdict on eac
   provider needs minutes; a local aggregate command needs almost none. Sizing the budget for the remote call forces
   every other handler to classify its failures explicitly (G-ADOPT-08).
 - **Origin**: booking-service 0.5.0 assessment SF-16.
-- **Status**: open, roadmap 022.
+- **Status**: closed by `specs/022-outbox-failure-policy` (2026-12-05): `@Command(delivery = OUTBOX, retry = @RetryPolicy(...))` (rule R34) and `saga-forge.transport.commands[<type>].max-attempts`/`initial-backoff`/`multiplier`/`max-backoff`; the global settings stay the default. The fixture and Spring test mode apply the declared budget, not the property (G-022-08). Was: open, roadmap 022.
 
 ### G-ADOPT-11: Interplay with Resilience4j is undocumented and untested
 - **Description**: applications that already use Resilience4j meet four overlaps: (1) retries multiply, Resilience4j
@@ -1483,7 +1484,7 @@ Gaps found by the first migration attempt. Feature briefs and the verdict on eac
   whether Resilience4j advice runs on a `@CommandHandler` at all, which depends on the runtime invoking the Spring
   proxy (Boot's class proxies suggest yes; no test covers it).
 - **Origin**: user discussion, 2026-11-27.
-- **Status**: open, roadmap 022: classifier SPI open to a starter adapter that classifies `CallNotPermittedException`
+- **Status**: closed by `specs/022-outbox-failure-policy` (2026-12-05): the starter's `Resilience4jFailureClassifier` (`CallNotPermittedException`, `BulkheadFullException` transient; `ignoreExceptions` not mapped), `saga-forge.failures.resilience4j.enabled`; `Resilience4jHandlerAdviceTest` shows a breaker's advice runs once on a class-proxied handler and an open breaker is retried by the budget; startup now refuses an interface-based proxy of a handler host (`SpringHandlerInstanceProvider.verifyInstances`); guide recipe 7 "Resilience4j inside a command handler". Was: open, roadmap 022: classifier SPI open to a starter adapter that classifies `CallNotPermittedException`
   and `BulkheadFullException` transient when Resilience4j is on the class path (never mapping `ignoreExceptions` to
   final: it means "do not retry or count", not "business rejection"); a guide recipe "Resilience4j inside a command
   handler" (timeouts and breakers yes, long retries no, the multiplication rule); a test that Resilience4j advice runs
@@ -1503,7 +1504,7 @@ Gaps found by the first migration attempt. Feature briefs and the verdict on eac
   `RejectionReasons` table. The advice "map through `getCause()`" given on 2026-11-27 was wrong: no exception object is
   available there.
 - **Origin**: booking-service SF-19 (2026-11-30); confirmed in source.
-- **Status**: open, roadmap 022: record the cause chain's types (outermost first), or the type that decided the
+- **Status**: closed by `specs/022-outbox-failure-policy` (2026-12-05): `FailureCauses` (types outermost first, at most 16, truncation flag, deciding type) beside `causeType` on `CommandFailure`, `CompensationTrigger`, `OutcomeTrigger` and `SagaFailure`; Postgres V7 `failure_causes`. Was: open, roadmap 022: record the cause chain's types (outermost first), or the type that decided the
   classification, beside `causeType`; with a classifier no wrapper is needed in the first place.
 
 ### G-ADOPT-13: A non-saga outbox command that fails for good is reported to no one
@@ -1518,7 +1519,7 @@ Gaps found by the first migration attempt. Feature briefs and the verdict on eac
   of throwing (as `Order` records `StockUnavailableEvent`).
 - **Origin**: booking-service SF-20 (2026-11-30); confirmed in source. Relates to G-DOC-03 point (3), which applies
   outside sagas as well.
-- **Status**: open, roadmap 022: report a non-saga command's final failure to the application, as a framework event
+- **Status**: closed by `specs/022-outbox-failure-policy` (2026-12-05): `core.command.CommandFailed`, stored in the set-aside transaction for a non-saga command given up on, delivered through the outbox to no saga, once (Property 53), carrying the (keyed) command id, type, classification, causes and attempts; `saga-forge.command-failed-events.enabled`; fixture `expectCommandFailed`, Spring test mode delivers it to `@EventListener`s. Was: open, roadmap 022: report a non-saga command's final failure to the application, as a framework event
   delivered like outcome events, carrying 021's sender key so the sender can correlate it. 020 (amended 2026-11-30)
   tests the rollback-only trap under Postgres (T043) and in test mode (T021 (d)), and lets a context test see a
   set-aside non-saga command (`expectCommandSetAside`, FR-017a). Confirmed 2026-11-30: `ImmediateSendRollbackContainerTest`
@@ -1580,6 +1581,11 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
   call outside the transaction (a two-phase handler) is deferred until an adopter shows connection pressure;
   `@CommandHandler(transaction = NONE)` is rejected: it splits the consumed mark from the handler's writes, so local
   effects become at-least-once and recorded events have no unit of work.
+- **Result (022, 2026-12-05)**: `LazyConnectionContainerTest` (starter, Postgres) holds a service handler in its remote
+  call and reads `pg_stat_activity`: through the pooled `DataSource` the handler pins one connection (`active` 1) but
+  opens no database transaction (`idle in transaction` 0), since pgjdbc sends `BEGIN` with the first statement;
+  through a `LazyConnectionDataSourceProxy` it holds none. Documented in recipe 7. The status stays open for the
+  deferred two-phase handler API.
 
 ## Saga outcome events (011)
 
@@ -2173,7 +2179,7 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
   Forge transport was assembled". Hand-assembled transports must register the two roles as separate beans. Found while
   wiring the production-comparison context in `TestModeMisconfigurationTest`.
 - **Origin**: `specs/020-spring-context-tests` implementation (T034), 2026-11-30.
-- **Status**: open, roadmap 022 (narrow the post-processor to keep the other interfaces, or name the two-bean rule at
+- **Status**: closed by `specs/022-outbox-failure-policy` (2026-12-05): `ApplicationEventPublishingOutbox.wrap` keeps a bean that is also the `EventDispatcher` as the dispatcher and refuses any other combination with a `SagaForgeConfigurationException` naming the bean and the two-bean rule (`ApplicationEventPublishingOutboxWrapTest`). Was: open, roadmap 022 (narrow the post-processor to keep the other interfaces, or name the two-bean rule at
   startup).
 
 ### G-020-11: Test-mode ordering and example repository notes (implementation decisions)
@@ -2241,3 +2247,60 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
 - **Origin**: `specs/021-sender-command-identity` implementation (T026), 2026-12-05.
 - **Status**: accepted (documented in the guide's limitations; give a step's keyed command a key no policy uses).
 
+## Failure policy for outbox commands (022)
+
+### G-022-01: Hand-assembled hosts pass classifiers to the runtime and the transport separately
+- **Description**: `SagaRuntime.Builder.failureClassifier(s)` and `InMemoryTransport.Builder.failureClassifier(s)` take
+  their own lists, so a host that assembles both by hand can give them different classifiers, and a step and the relay
+  then classify one failure differently. The starter passes one `FailureClassifiers` bean to both; the fixture shares
+  one instance.
+- **Origin**: `specs/022-outbox-failure-policy` research, 2026-12-05.
+- **Status**: accepted (documented in the guide's limitations).
+
+### G-022-02: `CommandFailed` carries no process metadata
+- **Description**: like outcome events (019 D6), `CommandFailed` carries no `SagaMetadata`; a command sent without an
+  `IdempotencyKey` can be correlated only by its type and generated id.
+- **Origin**: `specs/022-outbox-failure-policy` research, 2026-12-05.
+- **Status**: accepted (send with a key to correlate).
+
+### G-022-03: No adapter for Spring Framework's `@Retryable` and `@ConcurrencyLimit`
+- **Description**: Spring Framework 7's resilience annotations reject calls with their own exceptions; no classifier
+  names them transient, and their retries multiply with the relay's like Resilience4j's.
+- **Origin**: `specs/022-outbox-failure-policy` research R8, 2026-12-05.
+- **Status**: open (list the types in `saga-forge.failures.transient-types` meanwhile).
+
+### G-022-04: The outbox post-processor keeps only the `EventDispatcher` role
+- **Description**: `ApplicationEventPublishingOutbox.wrap` keeps an `Outbox` registered also as the `EventDispatcher`
+  (roles come from the bean definition's declared type, so a dual-role object declared `Outbox` stays an outbox only and
+  does not become a second dispatcher); a bean registered as any other Saga Forge SPI too (a `MessageStore`, say) fails
+  startup.
+- **Origin**: `specs/022-outbox-failure-policy` US6, 2026-12-05.
+- **Status**: accepted (two beans).
+
+### G-022-05: A command budget's `retryOn` is set on the annotation only
+- **Description**: `saga-forge.transport.commands[<type>]` overrides attempts and backoff, not `retryOn`; a type
+  without an annotated budget has no `retryOn`, so its unmarked failures are `UNCLASSIFIED` (still retried to the
+  budget, then `EXHAUSTED`).
+- **Origin**: `specs/022-outbox-failure-policy` data model, 2026-12-05.
+- **Status**: accepted (use `saga-forge.failures.transient-types`).
+
+### G-022-06: The Kafka transport must reuse the composition and the budgets
+- **Description**: when built, the Kafka transport must classify through the same `FailureClassifiers`, honour command
+  budgets and announce `CommandFailed` (with G-021-04, the keyed identity), or Properties 52 and 53 do not hold there.
+- **Origin**: `specs/022-outbox-failure-policy` research, 2026-12-05.
+- **Status**: open (with the Kafka transport).
+
+### G-022-07: Resilience4j's Spring Boot auto-configuration is not tested on Spring Boot 4.1
+- **Description**: `Resilience4jHandlerAdviceTest` registers `resilience4j-spring6`'s aspect configuration by hand;
+  whether `resilience4j-spring-boot3` starts on Boot 4.1 is Resilience4j's to answer.
+- **Origin**: `specs/022-outbox-failure-policy` research R8 and T002, 2026-12-05.
+- **Status**: open (revisit with a Boot 4 Resilience4j starter).
+
+### G-022-08: The fixture and Spring test mode apply only a command's declared budget
+- **Description**: `LoopBackTransport` applies `@Command(retry = ...)` and otherwise `outboxCommandAttempts`, not the
+  `saga-forge.transport.commands[...]` override; its budget waits advance the `FixtureClock` where the relay sleeps
+  until the due time, so timestamps differ (the parity test ignores them). Properties 52 and 53's "steps and relay
+  agree" half is covered by the fixture parity tests and the shared `FailureClassifiers` instance, not by one harness
+  across `saga-forge-runtime` and `saga-forge-transport-inmemory` (T061).
+- **Origin**: `specs/022-outbox-failure-policy` implementation (T055 to T061), 2026-12-05.
+- **Status**: accepted (documented in `saga-forge-test/README.md` and the guide's limitations).

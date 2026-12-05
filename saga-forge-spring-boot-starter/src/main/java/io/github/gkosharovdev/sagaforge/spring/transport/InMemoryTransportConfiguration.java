@@ -1,5 +1,6 @@
 package io.github.gkosharovdev.sagaforge.spring.transport;
 
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDispatcher;
 import io.github.gkosharovdev.sagaforge.core.spi.MetadataAccessor;
 import io.github.gkosharovdev.sagaforge.core.spi.Outbox;
@@ -8,6 +9,7 @@ import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageStore;
 import io.github.gkosharovdev.sagaforge.runtime.SagaRuntime;
 import io.github.gkosharovdev.sagaforge.spring.SpringTransactionConfiguration;
+import io.github.gkosharovdev.sagaforge.spring.failure.SagaForgeFailureConfiguration;
 import io.github.gkosharovdev.sagaforge.spring.runtime.SagaForgeDomainTypesConfiguration;
 import io.github.gkosharovdev.sagaforge.spring.storage.PostgresStorageConfiguration;
 import io.github.gkosharovdev.sagaforge.spring.telemetry.SagaForgeTelemetry;
@@ -34,6 +36,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 @AutoConfiguration(
     after = {
       SagaForgeDomainTypesConfiguration.class,
+      SagaForgeFailureConfiguration.class,
       SpringTransactionConfiguration.class,
       PostgresStorageConfiguration.class
     })
@@ -68,7 +71,8 @@ public class InMemoryTransportConfiguration {
       ObjectProvider<SagaForgeTelemetry> telemetry,
       ObjectProvider<Clock> clock,
       ObjectProvider<DomainTypes> domainTypes,
-      ObjectProvider<MetadataAccessor> metadataAccessor) {
+      ObjectProvider<MetadataAccessor> metadataAccessor,
+      ObjectProvider<FailureClassifiers> failureClassifiers) {
     SagaForgeTelemetry resolved = telemetry.getIfAvailable(SagaForgeTelemetry::none);
     return InMemoryTransport.builder()
         .messageStore(messageStore)
@@ -80,6 +84,7 @@ public class InMemoryTransportConfiguration {
         .telemetry(resolved.settings())
         .domainTypes(domainTypes.getIfAvailable(DomainTypes::builtIn))
         .metadataAccessor(metadataAccessor.getIfAvailable(() -> MetadataAccessor.NONE))
+        .failureClassifiers(failureClassifiers.getIfAvailable(FailureClassifiers::none))
         .build();
   }
 

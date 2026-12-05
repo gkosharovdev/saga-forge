@@ -9,7 +9,8 @@ import org.jmolecules.architecture.cqrs.CommandHandler;
 
 /**
  * Charges and refunds orders, announcing each charge through {@code events}. A charge of a
- * non-positive amount is declined. Refunds are keyed, so one key refunds once.
+ * non-positive amount is declined with {@link PaymentDeclined}. Refunds are keyed, so one key
+ * refunds once.
  */
 public final class Payments {
 
@@ -27,7 +28,7 @@ public final class Payments {
   @CommandHandler
   public void handle(ProcessPayment command) {
     if (command.amount().signum() <= 0) {
-      throw new IllegalArgumentException("Payment declined: amount " + command.amount());
+      throw new PaymentDeclined("Payment declined: amount " + command.amount());
     }
     String paymentId = "pay-" + command.orderId();
     charges.put(paymentId, command.amount());

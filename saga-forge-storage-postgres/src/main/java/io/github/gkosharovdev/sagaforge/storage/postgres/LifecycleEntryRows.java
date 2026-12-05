@@ -17,20 +17,20 @@ import java.util.List;
  */
 final class LifecycleEntryRows {
 
-  /** The seventeen history columns, in bind order. */
+  /** The eighteen history columns, in bind order. */
   static final String INSERT_HISTORY =
       "INSERT INTO saga_lifecycle_history (saga_id, sequence_number, "
           + "kind, step_name, touched_aggregates, outcome_step, failure_step_name, failure_cause_type, "
           + "failure_message, failure_failed_at, failure_classification, failure_attempts, occurred_at, "
-          + "compensation_trigger, operator, operator_reason, metadata) "
-          + "VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::jsonb)";
+          + "compensation_trigger, operator, operator_reason, metadata, failure_causes) "
+          + "VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb)";
 
   /** An instance's history in stored order ({@code specs/015-saga-operations}). */
   static final String SELECT_HISTORY =
       "SELECT kind, step_name, touched_aggregates, outcome_step, failure_step_name, "
           + "failure_cause_type, failure_message, failure_failed_at, failure_classification, "
-          + "failure_attempts, occurred_at, compensation_trigger, operator, operator_reason, metadata "
-          + "FROM saga_lifecycle_history WHERE saga_id = ? ORDER BY sequence_number";
+          + "failure_attempts, occurred_at, compensation_trigger, operator, operator_reason, metadata, "
+          + "failure_causes FROM saga_lifecycle_history WHERE saga_id = ? ORDER BY sequence_number";
 
   private static final String TRIGGER_FIELD = "saga_lifecycle_history.compensation_trigger";
 
@@ -106,6 +106,7 @@ final class LifecycleEntryRows {
     insert.setString(15, operator == null ? null : operator.operator());
     insert.setString(16, operator == null ? null : operator.reason());
     insert.setString(17, JsonCodec.encodeMetadata(entry.metadata()));
+    insert.setString(18, SagaInstanceRows.encodeCauses(entry.failure()));
   }
 
   /**

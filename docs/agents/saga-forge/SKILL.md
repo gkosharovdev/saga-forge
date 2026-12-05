@@ -8,7 +8,8 @@ description: Write, change, test and debug Saga Forge sagas (io.github.gkosharov
 Saga Forge 0.6.1: Java 21, Spring Boot 4.1, Postgres storage, in-memory transport (no broker). Annotations are in
 `io.github.gkosharovdev.sagaforge.core.annotation`; `CommandGateway`/`CommandId`/`IdempotencyKey` in `core.command`; `DomainEvents`/
 `EventPublisher` in `core.event`; `SagaContext` in `core.lifecycle`; `CompensationTrigger` in `core.compensation`;
-`TransientFailure`/`FinalFailure` in `core.failure`; `SagaOperations`/`OperatorRequest`/`RepairResult` in
+`TransientFailure`/`FinalFailure`/`FailureClassifier`/`ExceptionTypeClassifier` in `core.failure`; `CommandFailed` in
+`core.command`; `SagaOperations`/`OperatorRequest`/`RepairResult` in
 `core.operations`; `SagaFixture` in `io.github.gkosharovdev.sagaforge.test`.
 
 Guide: https://github.com/gkosharovdev/saga-forge/tree/master/docs/guide (single file:
@@ -107,6 +108,10 @@ public class OrderProcessingSaga {
   them in `retryOn`); mark "do not retry, compensate" exceptions `implements FinalFailure`. Keep total backoff under
   30 s. A `FinalFailure` compensates only if an earlier unit of work of the instance committed; in the start step, or
   anywhere in a chain of steps that runs in one unit of work, the saga ends `FAILED` with nothing to undo.
+- For exceptions you cannot mark (a jMolecules-only domain, a client library), classify by type:
+  `saga-forge.failures.final-types=<fqcn,...>` / `transient-types`, or a `FailureClassifier` bean
+  (`ExceptionTypeClassifier.builder().finalOn(X.class).build()`; in `SagaFixture`, `.failureClassifier(...)`).
+  Classifiers come before the markers and `retryOn`, for steps and outbox commands alike; an `Error` is never retried.
 - React to how a saga ended by listening for its outcome event (`core.outcome`): `SagaCompleted`, `SagaFailed`
   (`phase()` `STEP` or `COMPENSATION`) or `SagaCompensated`, with `@TransactionalEventListener` or
   `@ApplicationModuleListener`. Deduplicate on `eventId()` (`sagaId:STATUS`); delivery is at least once.
@@ -114,7 +119,15 @@ public class OrderProcessingSaga {
   failure must not roll the step back. If it fails for good (a `FinalFailure` at once, anything else after the
   transport's `max-attempts`), the saga that sent it compensates every completed step, the sender included; the
   trigger's kind is `COMMAND_FAILED` and it names the command type. The transport retries it with its own backoff,
-  never the step's `@RetryPolicy`. In `SagaFixture`, `outboxCommandAttempts(n)` (default 1) plays `max-attempts`.
+  never the step's `@RetryPolicy`. Give one command type its own budget with `@Command(delivery = OUTBOX, retry =
+  @RetryPolicy(...))` (R34) or `saga-forge.transport.commands[<fqcn>].max-attempts`. In `SagaFixture`,
+  `outboxCommandAttempts(n)` (default 1) plays `max-attempts` for types without a budget.
+- When an outbox command no saga sent (from a policy or controller) fails for good, Saga Forge publishes a
+  `CommandFailed` event (command id, type, classification, `causes()`, attempts; no payload). Listen for it with
+  `@EventListener`; send the command with an `IdempotencyKey` to correlate it. Fixture: `expectCommandFailed(Type.class)`.
+- Resilience4j annotations go on the `@CommandHandler` method of a class-proxied bean (Spring Boot's default); an open
+  breaker or full bulkhead is retried by the command's budget. Keep the remote call short: the handler's transaction
+  and its pooled connection are held during it.
 - Give a wait a time limit with `@StartDeadline(name = "...", duration = "PT30M" | "${key:PT30M}" | durationFrom =
   "<SagaContext attribute>", cancelledBy = {...})` on a `@SagaStep`, and one `@StartCompensation @DeadlineExpired("...")
   @SagaStep` (no `associationProperty`; no parameter or one `DeadlineReached`) as the timeout step. Leaving `RUNNING`
@@ -227,6 +240,7 @@ https://github.com/gkosharovdev/saga-forge/blob/master/docs/guide/validation-rul
 | `Command C is delivered through the outbox but has no @CommandHandler` | add the handler (in a scanned package) |
 | `@SagaCompensation on m: forStep 'x' does not reference an existing method` | use the exact step method name |
 | `total retry backoff n ms exceeds the engine maximum` | shorten the `@RetryPolicy` |
+| `Command C has an invalid retry budget (R34): ...` | one `@RetryPolicy`, on an `OUTBOX` command, valid values |
 | `Event E has no value for association property 'p'` (at runtime) | the event needs a non-null field named `p` |
 
 Schema failures are reported by Spring Boot's failure analysis, not in that list:

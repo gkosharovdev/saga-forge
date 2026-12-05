@@ -10,6 +10,7 @@ and imports trimmed, code unchanged). Paths are relative to the repository root.
 - [4. Outbox commands](#4-outbox-commands)
 - [5. Bounded-context modules in one Spring Boot monolith](#5-bounded-context-modules-in-one-spring-boot-monolith)
 - [6. Reacting to how a saga ended](#6-reacting-to-how-a-saga-ended)
+- [7. Resilience4j inside a command handler](#7-resilience4j-inside-a-command-handler)
 
 ## 1. Several aggregates in one saga-scoped unit of work
 
@@ -243,6 +244,9 @@ The provider honours the key: charging again with a key it has seen returns the 
 
 ```java
 public String charge(String idempotencyKey, BigDecimal amount) {
+    if (declining) {
+        throw new PaymentDeclinedException("payment declined for key " + idempotencyKey);
+    }
     String paymentId = paymentsByKey.computeIfAbsent(idempotencyKey, key -> "payment-" + key);
     amounts.putIfAbsent(paymentId, amount);
     if (timeoutsLeft > 0) {
@@ -348,6 +352,11 @@ Notes:
 - The handler must be among the registered classes (rule R23); with the starter, a bean in the scanned packages.
 - The default `IN_UNIT_OF_WORK` delivery is what you want when the handler's change must commit atomically with the
   step (recipe 1).
+- The handler runs inside a local transaction of its own, which commits the consumed mark and any events the handler
+  records. A handler that calls a remote system holds that transaction open during the call; recipe 7 says what that
+  costs and how to keep it small.
+- A command type can carry its own retry budget, `@Command(delivery = OUTBOX, retry = @RetryPolicy(...))` or the
+  property `saga-forge.transport.commands[<type>].max-attempts`; see [Failure classification](failure-classification.md).
 
 ### When an outbox command fails for good
 
@@ -355,8 +364,9 @@ The sending step has committed, so a failing outbox command cannot roll it back.
 and it compensates:
 
 - The transport retries a failed command with its own backoff (`saga-forge.transport.initial-backoff`,
-  `max-backoff`), never the sending step's `@RetryPolicy`. An exception marked `FinalFailure` (anywhere in its cause
-  chain) is not retried.
+  `max-backoff`), never the sending step's `@RetryPolicy`. An exception classified final is not retried: marked
+  `FinalFailure` anywhere in its cause chain, listed in `saga-forge.failures.final-types`, or judged final by a
+  `FailureClassifier` (see [Failure classification](failure-classification.md)).
 - When the transport gives up, `FINAL` after one attempt or `EXHAUSTED` after `saga-forge.transport.max-attempts`, it
   hands the failure to the saga runtime, and the message is set aside (`FINAL_FAILURE` or `MAX_ATTEMPTS`) in the same
   transaction as the saga's reaction. In Spring Kafka's terms the transport is the error handler that retries with a
@@ -369,8 +379,9 @@ and it compensates:
 - A command sent by a compensation that fails for good ends the instance `COMPENSATION_FAILED`, with that
   compensation `FAILED`.
 - A report for an instance that has already ended, or that is already compensating, changes nothing: the message is
-  only set aside, with the warning `saga.command.failure.ignored`. Commands sent outside a saga are set aside as
-  before and reported to no one.
+  only set aside, with the warning `saga.command.failure.ignored`. A command sent outside a saga that fails for good
+  is set aside and announced as a `CommandFailed` event in the same transaction (see
+  [Failure classification](failure-classification.md)).
 
 ```java
 public final class CardDeclined extends RuntimeException implements FinalFailure {
@@ -605,3 +616,88 @@ Rules:
 - Delivery is at least once with the in-memory transport: deduplicate on `eventId()` (`sagaId:STATUS`) if acting twice
   would hurt.
 - A rejected order is `COMPENSATED`, not `FAILED`; listen for `SagaCompensated` to react to it.
+
+## 7. Resilience4j inside a command handler
+
+**Problem**: a command handler calls a remote service that is sometimes slow or down. You want a timeout, a circuit
+breaker or a bulkhead around the call, without retrying for minutes while the saga waits.
+
+**Pattern**: put Resilience4j's annotations on the handler bean's method; keep retrying to Saga Forge. With the
+starter and `resilience4j-core` on the classpath, `CallNotPermittedException` (an open breaker) and
+`BulkheadFullException` are classified transient, so the transport or the step's `@RetryPolicy` tries again later
+instead of compensating at once.
+
+```java
+public static class CardGateway {
+
+    private final AtomicInteger calls = new AtomicInteger();
+
+    /** Through a method: a class proxy's own fields are never initialised. */
+    public int calls() {
+        return calls.get();
+    }
+
+    @CircuitBreaker(name = "cards")
+    @CommandHandler
+    public void charge(ChargeCard command) {
+        calls.incrementAndGet();
+        DomainEvents.record(new CardCharged(command.invoiceId()));
+    }
+}
+```
+
+Source: `saga-forge-spring-boot-starter/src/test/java/io/github/gkosharovdev/sagaforge/spring/failure/Resilience4jHandlerAdviceTest.java`.
+
+The advice runs once per handling. While the breaker is open, `ChargeCard` is retried by its budget
+(`saga-forge.transport.max-attempts`, or the command's own) and the handler body is not called; when the budget is
+spent, `BillingSaga` compensates.
+
+Rules:
+
+- Use Resilience4j for what happens inside one call: timeouts (`@TimeLimiter`), breakers, bulkheads, rate limiters.
+  Do not use its `@Retry` for long waits: the handler's transaction and, for an in-unit-of-work command, the saga
+  instance stay held during every retry. Short in-call retries are fine, but the total number of calls is Resilience4j's
+  attempts times the relay's or the step's attempts.
+- What Saga Forge's retry does that Resilience4j's cannot: the relay's backoff survives a restart (the message waits in
+  the store), the attempt count is recorded on the message and the instance, and when attempts run out the saga
+  compensates or a `CommandFailed` event is published.
+- Resilience4j's `ignoreExceptions` only keeps an exception out of the breaker's failure rate; it does not make the
+  exception final for Saga Forge. Classify business rejections with `saga-forge.failures.final-types` or a marker.
+- The handler bean must be proxied by class (CGLIB), Spring Boot's default
+  (`spring.aop.proxy-target-class=true`). An interface-based (JDK) proxy of a `@CommandHandler` bean fails startup,
+  naming the bean. Read state through methods, not fields: a class proxy's own fields are never initialised.
+- Turn the adapter off with `saga-forge.failures.resilience4j.enabled=false`.
+
+### What the handler's transaction holds during a remote call
+
+An outbox command's handler runs inside its unit of work's transaction. Measured against Postgres 16 with Hikari
+(`LazyConnectionContainerTest`), while a service handler waits before its first statement:
+
+| Application `DataSource` | Pool connections in use | Backends `idle in transaction` |
+|---|---|---|
+| Hikari pool | 1 | 0 |
+| `LazyConnectionDataSourceProxy` over the pool | 0 | 0 |
+
+The PostgreSQL driver sends `BEGIN` only with the first statement, so a plain pool holds no lock and no snapshot during
+the call, but it pins a pool connection for as long as the call lasts. Under many slow calls that can exhaust the pool.
+A `LazyConnectionDataSourceProxy` defers taking the connection until the first statement:
+
+```java
+@Bean
+@Primary
+DataSource dataSource(HikariDataSource pool, @Value("${lazy:false}") boolean lazy) {
+    return lazy ? new LazyConnectionDataSourceProxy(pool) : pool;
+}
+
+@Bean
+PlatformTransactionManager transactionManager(DataSource dataSource) {
+    return new DataSourceTransactionManager(dataSource);
+}
+```
+
+Source: `saga-forge-spring-boot-starter/src/test/java/io/github/gkosharovdev/sagaforge/spring/fixtures/lazy/LazyApp.java`.
+
+Make the proxy the application's `DataSource` (the one Saga Forge's storage and the transaction manager use), not a
+second bean beside the pool. It helps only a service handler that calls out before touching the database: an aggregate
+handler loads its aggregate first, so it holds a connection and an open transaction during the call. Make the remote
+call before any database work, or keep the call short with a `@TimeLimiter`.

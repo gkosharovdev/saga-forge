@@ -1,11 +1,11 @@
 package io.github.gkosharovdev.sagaforge.runtime.internal;
 
+import io.github.gkosharovdev.sagaforge.core.command.CommandFailed;
 import io.github.gkosharovdev.sagaforge.core.command.CommandGateway;
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
 import io.github.gkosharovdev.sagaforge.core.command.IdempotencyKey;
 import io.github.gkosharovdev.sagaforge.core.deadline.DeadlineReached;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
-import io.github.gkosharovdev.sagaforge.core.outcome.SagaOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
 import io.github.gkosharovdev.sagaforge.core.spi.MetadataAccessor;
 import io.github.gkosharovdev.sagaforge.core.spi.Outbox;
@@ -60,7 +60,7 @@ import java.util.function.Supplier;
  *       save(instance, entries)}.
  *   <li>Build the batch: every recorded event the work did not run itself, in recording order, then
  *       the outcome event of the drained write if it has one (011; unless outcome events are
- *       switched off); the outbox commands, in send order; every recorded event, then the outcome
+ *       switched off); the outbox commands, in send order; every recorded event, then the framework
  *       event, as {@code recordedEvents}; the deadlines the lifecycle opened and the commands
  *       scheduled, as {@code scheduled} (017). It is empty when there is no event to hand on, no
  *       command and nothing scheduled, unless the outbox observes recorded events and some were
@@ -243,7 +243,13 @@ final class UnitOfWork implements BoundUnitOfWork {
   private Work<?, ?> work;
   private WorkContext context;
   private Optional<OutgoingMessages> batch = Optional.empty();
-  private Optional<SagaOutcome> outcome = Optional.empty();
+
+  /**
+   * The framework event this unit of work appends last to its batch: the drained write's outcome
+   * event (011) or an announced {@link CommandFailed} (022).
+   */
+  private Optional<Object> frameworkEvent = Optional.empty();
+
   private boolean writing;
   private Throwable firstFailure;
   private SagaMetadata metadata;
@@ -371,6 +377,24 @@ final class UnitOfWork implements BoundUnitOfWork {
   /** This unit of work's id; {@code null} for {@link #forNewInstance}. */
   String unitOfWorkId() {
     return unitOfWorkId;
+  }
+
+  /**
+   * Appends {@code event} last to this unit of work's batch when it commits (022 contracts
+   * command-failed-event.md F2). Standalone scope only: an instance's write carries its outcome
+   * event instead.
+   *
+   * @throws IllegalStateException outside standalone scope or if an event was announced already
+   */
+  void announce(CommandFailed event) {
+    if (scope != Scope.STANDALONE) {
+      throw new IllegalStateException("Only a standalone unit of work announces " + event);
+    }
+    if (frameworkEvent.isPresent()) {
+      throw new IllegalStateException(
+          "Unit of work " + unitOfWorkId + " already announced " + frameworkEvent.get());
+    }
+    frameworkEvent = Optional.of(event);
   }
 
   /**
@@ -575,7 +599,8 @@ final class UnitOfWork implements BoundUnitOfWork {
     }
     if (lifecycle != null) {
       PendingWrite write = lifecycle.drain(sagaId);
-      outcome = settings.outcomeEvents() ? write.outcome() : Optional.empty();
+      frameworkEvent =
+          settings.outcomeEvents() ? write.outcome().map(Object.class::cast) : Optional.empty();
       scheduled.addAll(write.scheduled());
       toCancel.addAll(write.cancelled().keySet());
       cancelledDeadlines = write.cancelled().values().stream().toList();
@@ -637,7 +662,7 @@ final class UnitOfWork implements BoundUnitOfWork {
     scheduled.clear();
     toCancel.clear();
     batch = Optional.empty();
-    outcome = Optional.empty();
+    frameworkEvent = Optional.empty();
     LocalTransactions.rollBackAfter(settings.transactions(), transaction, cause);
   }
 
@@ -720,8 +745,8 @@ final class UnitOfWork implements BoundUnitOfWork {
           }
           recordedEvents.add(entry.event);
         });
-    outcome.ifPresent(events::add);
-    outcome.ifPresent(recordedEvents::add);
+    frameworkEvent.ifPresent(events::add);
+    frameworkEvent.ifPresent(recordedEvents::add);
     boolean nothingToHandOn = events.isEmpty() && outboxCommands.isEmpty() && scheduled.isEmpty();
     if (nothingToHandOn
         && (recordedEvents.isEmpty() || !settings.outbox().observesRecordedEvents())) {

@@ -9,6 +9,8 @@ import io.github.gkosharovdev.sagaforge.runtime.support.InMemoryTransactionBound
 import io.github.gkosharovdev.sagaforge.runtime.support.TestTransport;
 import io.github.gkosharovdev.sagaforge.runtime.support.TransactionalInMemoryStorageProvider;
 import io.github.gkosharovdev.sagaforge.spring.SpringTransactionConfiguration;
+import io.github.gkosharovdev.sagaforge.spring.failure.Resilience4jFailureConfiguration;
+import io.github.gkosharovdev.sagaforge.spring.failure.SagaForgeFailureConfiguration;
 import io.github.gkosharovdev.sagaforge.spring.host.SpringHostConfiguration;
 import io.github.gkosharovdev.sagaforge.spring.modulith.ModulithInteropConfiguration;
 import io.github.gkosharovdev.sagaforge.spring.runtime.SagaModelContributor;
@@ -32,6 +34,8 @@ public final class StarterRunner {
         .withConfiguration(
             AutoConfigurations.of(
                 SpringTransactionConfiguration.class,
+                Resilience4jFailureConfiguration.class,
+                SagaForgeFailureConfiguration.class,
                 ModulithInteropConfiguration.class,
                 PostgresStorageConfiguration.class,
                 InMemoryTransportConfiguration.class,

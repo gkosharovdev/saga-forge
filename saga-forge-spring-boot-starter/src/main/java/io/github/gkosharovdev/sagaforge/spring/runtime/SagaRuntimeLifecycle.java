@@ -17,14 +17,29 @@ public final class SagaRuntimeLifecycle implements SmartLifecycle {
   public static final int PHASE = TransportLifecycle.PHASE - 1;
 
   private final SagaRuntime runtime;
+  private final Runnable beforeFirstStart;
   private volatile boolean running;
+  private volatile boolean checked;
 
   public SagaRuntimeLifecycle(SagaRuntime runtime) {
+    this(runtime, () -> {});
+  }
+
+  /**
+   * @param beforeFirstStart checks run once, before the runtime first starts, when every singleton
+   *     exists (022: handler beans that are interface-based proxies)
+   */
+  public SagaRuntimeLifecycle(SagaRuntime runtime, Runnable beforeFirstStart) {
     this.runtime = runtime;
+    this.beforeFirstStart = beforeFirstStart;
   }
 
   @Override
   public void start() {
+    if (!checked) {
+      beforeFirstStart.run();
+      checked = true;
+    }
     if (!runtime.isStarted()) {
       runtime.start();
     }

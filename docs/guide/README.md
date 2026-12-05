@@ -13,6 +13,7 @@ snippet, so you can open it for the imports and the surrounding class.
 | [Model reference](model-reference.md) | know where each annotation goes, what it needs next to it, and its attributes |
 | [Validation rules](validation-rules.md) | turn a startup error into a fix |
 | [Recipes](recipes.md) | copy a working pattern: multi-aggregate unit of work, compensation, retry and idempotency, outbox commands, a modular monolith |
+| [Failure classification](failure-classification.md) | decide which exceptions are retried, give an outbox command its own retry budget, react to a command that failed for good |
 | [Deadlines](deadlines.md) | give a wait a time limit with `@StartDeadline`/`@DeadlineExpired`, or schedule a command for later |
 | [Commands from policies](policies.md) | send or schedule a command from an at-least-once listener so a rerun stores nothing new |
 | [Vocabularies](vocabularies.md) | drive sagas from a domain marked only with jMolecules, or hand aggregate-held events to sagas |

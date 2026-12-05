@@ -94,6 +94,8 @@ import java.util.TreeMap;
  *   <li>{@code validateUniqueCommandHandlers} — one @CommandHandler per @Command type
  *   <li>{@code validateOutboxCommands} — a passed-in @Command(delivery = OUTBOX) type has a handler
  *       (R23)
+ *   <li>{@code validateCommandRetry} — a passed-in @Command's retry budget is one valid policy on
+ *       an outbox command (R34)
  *   <li>{@code validateUniqueAggregateMembers} — one @AggregateLoader and one @AggregateSaver per
  *       aggregate
  *   <li>{@code validateInstanceHandlerCommandIdentifiers} — a command handled by an @Aggregate
@@ -323,6 +325,7 @@ public class ReflectiveAnnotationScanner implements AnnotationScanner {
     validateUniqueAggregateMembers(hosts, AggregateSaver.class, modelErrors);
     validateInstanceHandlerCommandIdentifiers(hosts, modelErrors);
     validateOutboxCommands(passedIn, hosts, modelErrors);
+    validateCommandRetry(passedIn, modelErrors);
     domainTypeRules.validateVocabularies(toValidate, aggregatesOf(toValidate), modelErrors);
 
     return new ValidationReport(classResults, modelErrors);
@@ -521,6 +524,42 @@ public class ReflectiveAnnotationScanner implements AnnotationScanner {
                         + type.getSimpleName()
                         + " is delivered through the outbox but has no "
                         + domainTypeRules.commandHandlerLabel()));
+  }
+
+  /**
+   * Model rule R34 ({@code specs/022-outbox-failure-policy}): a {@code @Command}'s {@code retry}
+   * holds at most one policy, only on an outbox command, and that policy passes R19's value checks.
+   * The total-backoff check does not apply: the transport stores waits as due times. Types in
+   * simple-name order.
+   */
+  private void validateCommandRetry(Set<Class<?>> passedIn, List<String> modelErrors) {
+    passedIn.stream()
+        .sorted(Comparator.comparing(Class::getSimpleName))
+        .forEach(
+            type -> {
+              List<RetryPolicy> retry = domainTypes.commandRetry(type);
+              if (retry.isEmpty()) {
+                return;
+              }
+              String prefix =
+                  "Command " + type.getSimpleName() + " has an invalid retry budget (R34): ";
+              if (retry.size() > 1) {
+                modelErrors.add(
+                    prefix + "retry holds at most one @RetryPolicy, found " + retry.size());
+                return;
+              }
+              if (domainTypes.delivery(type) != CommandDelivery.OUTBOX) {
+                modelErrors.add(
+                    prefix + "retry is allowed only for outbox commands (delivery = OUTBOX)");
+                return;
+              }
+              List<String> violations = new ArrayList<>(retryPolicyViolations(retry.get(0)));
+              // R19's "keep its default when maxAttempts is 1" checks guard a step's in-process
+              // wait;
+              // a command's unused backoff is harmless, so only the value checks apply.
+              violations.removeIf(violation -> violation.contains("keep its default"));
+              violations.forEach(violation -> modelErrors.add(prefix + violation));
+            });
   }
 
   private void validateUniqueCommandHandlers(List<Class<?>> hosts, List<String> modelErrors) {

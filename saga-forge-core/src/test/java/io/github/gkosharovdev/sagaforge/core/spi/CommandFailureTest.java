@@ -4,7 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureCauses;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -38,20 +40,39 @@ class CommandFailureTest {
   }
 
   @Test
-  @DisplayName("rejects a missing or unscoped command id")
+  @DisplayName("rejects a missing command id; an unscoped one is a non-saga command (022)")
   void commandIdRules() {
     assertThatThrownBy(() -> new CommandFailure(null, FailureClassification.FINAL, CAUSE, 1))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("commandId must not be null");
-    assertThatThrownBy(
-            () ->
-                new CommandFailure(
-                    CommandId.unscoped("com.example.Notify"),
-                    FailureClassification.FINAL,
-                    CAUSE,
-                    1))
+
+    CommandFailure unscoped =
+        new CommandFailure(
+            CommandId.unscoped("com.example.Notify"), FailureClassification.FINAL, CAUSE, 1);
+
+    assertThat(unscoped.sagaScoped()).isFalse();
+    assertThat(unscoped.sagaId()).isNull();
+    assertThat(unscoped.senderName()).isNull();
+    assertThat(unscoped.commandType()).isEqualTo("com.example.Notify");
+    assertThat(new CommandFailure(SENT, FailureClassification.FINAL, CAUSE, 1).sagaScoped())
+        .isTrue();
+  }
+
+  @Test
+  @DisplayName("carries the cause chain; the 4-argument form records the cause type alone (022)")
+  void causes() {
+    FailureCauses chain =
+        new FailureCauses(List.of("java.lang.IllegalStateException", CAUSE), false, CAUSE);
+
+    CommandFailure report =
+        new CommandFailure(SENT, FailureClassification.FINAL, chain.outermost(), 1, chain);
+
+    assertThat(report.causes()).isEqualTo(chain);
+    assertThat(new CommandFailure(SENT, FailureClassification.FINAL, CAUSE, 1).causes())
+        .isEqualTo(FailureCauses.unknown(CAUSE));
+    assertThatThrownBy(() -> new CommandFailure(SENT, FailureClassification.FINAL, CAUSE, 1, chain))
         .isInstanceOf(IllegalArgumentException.class)
-        .hasMessageContaining("must be saga-scoped");
+        .hasMessageContaining("causeType");
   }
 
   @ParameterizedTest

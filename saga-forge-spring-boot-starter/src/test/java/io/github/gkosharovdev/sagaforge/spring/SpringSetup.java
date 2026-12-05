@@ -81,6 +81,13 @@ public final class SpringSetup implements TransportAcceptanceSuite.Setup {
   }
 
   @Override
+  public void send(Object command) {
+    context
+        .getBean(io.github.gkosharovdev.sagaforge.core.command.CommandGateway.class)
+        .send(command);
+  }
+
+  @Override
   public boolean hasInstance(Class<?> sagaType, String status) {
     return !jdbc()
         .queryForList(

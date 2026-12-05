@@ -33,6 +33,7 @@ public class SagaForgeEndpoint {
   private final List<String> eventSources;
   private final Supplier<Map<String, Object>> schema;
   private final Map<String, Object> metadata;
+  private final Supplier<Map<String, Object>> failures;
 
   /**
    * An endpoint reporting Saga Forge's annotations as the only vocabulary.
@@ -92,6 +93,28 @@ public class SagaForgeEndpoint {
       List<? extends AggregateEventSource> eventSources,
       Supplier<Map<String, Object>> schema,
       Map<String, Object> metadata) {
+    this(queries, leadership, domainTypes, eventSources, schema, metadata, () -> null);
+  }
+
+  /**
+   * @param leadership this instance's view of the leadership, read on every request
+   * @param domainTypes the vocabularies the runtime recognises, listed by name
+   * @param eventSources the aggregate event sources the runtime asks, in order, listed by class
+   * @param schema the {@code schema} object, or {@code null} when there is no schema initializer
+   * @param metadata the {@code metadata} object ({@code specs/019-process-metadata})
+   * @param failures the {@code failures} object ({@code specs/022-outbox-failure-policy} S6): the
+   *     classifiers in order, the command budgets that differ from the global settings with their
+   *     origin, and whether {@code CommandFailed} events are on; {@code null} to leave it out
+   */
+  public SagaForgeEndpoint(
+      MessageStoreQueries queries,
+      Supplier<LeadershipStatus> leadership,
+      DomainTypes domainTypes,
+      List<? extends AggregateEventSource> eventSources,
+      Supplier<Map<String, Object>> schema,
+      Map<String, Object> metadata,
+      Supplier<Map<String, Object>> failures) {
+    this.failures = failures;
     this.metadata = Collections.unmodifiableMap(new LinkedHashMap<>(metadata));
     this.schema = schema;
     this.queries = queries;
@@ -112,6 +135,10 @@ public class SagaForgeEndpoint {
     payload.put("vocabularies", domainTypes.vocabularies());
     payload.put("eventSources", eventSources);
     payload.put("metadata", metadata);
+    Map<String, Object> failuresView = failures.get();
+    if (failuresView != null) {
+      payload.put("failures", failuresView);
+    }
     Map<String, Object> schemaView = schema.get();
     if (schemaView != null) {
       payload.put("schema", schemaView);

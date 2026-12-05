@@ -228,7 +228,13 @@ public record CompensationTrigger(
     String sender = report.senderName();
     SagaFailure failure =
         new SagaFailure(
-            sender, report.causeType(), null, at, report.classification(), report.attempts());
+            sender,
+            report.causeType(),
+            null,
+            at,
+            report.classification(),
+            report.attempts(),
+            report.causes());
     return new CompensationTrigger(
         CompensationTriggerKind.COMMAND_FAILED, sender, null, report.commandType(), failure, at);
   }

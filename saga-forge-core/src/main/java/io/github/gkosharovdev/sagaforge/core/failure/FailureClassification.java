@@ -34,8 +34,11 @@ public enum FailureClassification {
   UNCLASSIFIED;
 
   /**
-   * Classifies {@code failure} by its markers alone, the rule the engine and transports share
-   * ({@code specs/012-outbox-command-failure-feedback} research §3).
+   * Classifies {@code failure} by its markers alone ({@code
+   * specs/012-outbox-command-failure-feedback} research §3). The engine and transports classify
+   * through {@link FailureClassifiers}, which asks configured classifiers first and then applies
+   * this rule; {@link FailureClassifiers#none()} with no {@code retryOn} types gives the same
+   * result as this method.
    *
    * <p>An {@link Error} is {@link #UNCLASSIFIED}. Otherwise the cause chain is walked from {@code
    * failure}, stopping at a cause already seen: the first element implementing {@link FinalFailure}

@@ -20,6 +20,7 @@ snippet, so you can open it for the imports and the surrounding class.
 | [Model reference](model-reference.md) | know where each annotation goes, what it needs next to it, and its attributes |
 | [Validation rules](validation-rules.md) | turn a startup error into a fix |
 | [Recipes](recipes.md) | copy a working pattern: multi-aggregate unit of work, compensation, retry and idempotency, outbox commands, a modular monolith |
+| [Failure classification](failure-classification.md) | decide which exceptions are retried, give an outbox command its own retry budget, react to a command that failed for good |
 | [Deadlines](deadlines.md) | give a wait a time limit with `@StartDeadline`/`@DeadlineExpired`, or schedule a command for later |
 | [Commands from policies](policies.md) | send or schedule a command from an at-least-once listener so a rerun stores nothing new |
 | [Vocabularies](vocabularies.md) | drive sagas from a domain marked only with jMolecules, or hand aggregate-held events to sagas |
@@ -448,7 +449,8 @@ Other types a model uses:
 
 ### `@RetryPolicy`
 
-- **Where**: only as the value of `@SagaStep(retry = ...)`.
+- **Where**: as the value of `@SagaStep(retry = ...)`, or of `@Command(retry = ...)` on an outbox command (R34; the
+  total-backoff limit does not apply there, since the transport stores the waits as due times).
 - **Attributes** (R19):
 
   | Attribute | Type | Default | Constraint |
@@ -479,6 +481,7 @@ Other types a model uses:
   | Attribute | Type | Default | Meaning |
   |---|---|---|---|
   | `delivery` | `CommandDelivery` | `IN_UNIT_OF_WORK` | `IN_UNIT_OF_WORK`: the handler runs synchronously inside the sender's unit of work; its failure rolls the step back. `OUTBOX`: the command is stored with the sender's unit of work and handled after it commits, in a unit of work of its own; its failure does not roll the step back. An `OUTBOX` command must have a handler among the registered classes (R23) and needs an outbox that stores commands (the in-memory transport's does). |
+  | `retry` | `RetryPolicy[]` | `{}` | an `OUTBOX` command's own retry budget, at most one policy (R34), replacing the transport's `max-attempts` and backoff for this type; see [Failure classification](failure-classification.md). |
 
 ### `@CommandHandler`
 
@@ -649,6 +652,7 @@ R19 violations (after `has an invalid retry policy: `):
 | R17 | `@AggregateSaver method {m} in {H} must take exactly one @Aggregate-typed parameter` | Wrong saver signature. | `@AggregateSaver void save(Order order)`. |
 | R18 | `Aggregate {A} has more than one @AggregateLoader: {H1.m}, {H2.m}` (or `@AggregateSaver`) | Two loaders (or savers) for one aggregate. | Keep one of each per aggregate type. |
 | R23 | `Command {C} is delivered through the outbox but has no @CommandHandler` | An `@Command(delivery = OUTBOX)` type no registered class handles. | Add a handler, make sure its class is in the scanned packages (or a `SagaModelContributor`), or use `IN_UNIT_OF_WORK`. In `SagaFixture` record mode, `register(HandlerClass.class)`. |
+| R34 | `Command {C} has an invalid retry budget (R34): {violation}` | `@Command(retry = ...)` holds more than one `@RetryPolicy` (`retry holds at most one @RetryPolicy, found n`), is on a command that is not `OUTBOX` (`retry is allowed only for outbox commands (delivery = OUTBOX)`), or breaks one of R19's value checks (the total-backoff limit and the `maxAttempts = 1` defaults rule do not apply). | Keep one policy, on an `OUTBOX` command, with valid values. See [Failure classification](failure-classification.md). |
 | R33 | `@CommandHandler method {m} in {H} must declare at most one SagaMetadata parameter, found {n}` | A handler takes `SagaMetadata` twice. | Take it once, beside the command and an optional `CommandId`. |
 
 ## Vocabularies of markers
@@ -715,6 +719,11 @@ Reported by the starter's failure analyzers with a *Description* and an *Action*
 | `Saga model class {C} found in package {p} cannot be loaded: ...` | Fix the class's dependencies, or narrow `saga-forge.scan-packages`. |
 | `saga-forge.scan-packages contains '{x}', which is not a Java package name.` | List package names like `com.example.orders`. |
 | `saga-forge.runtime.max-total-retry-backoff must be a positive duration, but is {x}.` | Use a positive duration such as `30s`. |
+| `saga-forge.transport.commands[{x}] names no outbox command of the saga model.` | Use the fully qualified class name of a registered `@Command(delivery = OUTBOX)` type. |
+| `{T} is listed in both saga-forge.failures.final-types and saga-forge.failures.transient-types.` | List each exception type in one of the two properties. |
+| `saga-forge.failures.final-types[n] names {x}, which is not a class on the class path.` (or `... which is not a Throwable.`, `... an Error; an Error is never retried nor classified.`) | List fully qualified names of `RuntimeException` or checked exception types. |
+| `Bean '{b}' hosts @CommandHandler methods of {H} but is a {proxy} (an interface-based proxy implementing [...]).` | Use class-based proxies (`spring.aop.proxy-target-class=true`, Spring Boot's default) or remove the interface-based proxy from this bean. |
+| `Bean '{b}' implements Outbox and {SPI}.` | The bean is declared (its `@Bean` method's return type, or its class) as an `Outbox` and another Saga Forge SPI. Register the outbox as a bean of its own, or declare the method's return type as `Outbox`. |
 
 ## Errors while running
 
@@ -741,6 +750,7 @@ and imports trimmed, code unchanged). Paths are relative to the repository root.
 - [4. Outbox commands](#4-outbox-commands)
 - [5. Bounded-context modules in one Spring Boot monolith](#5-bounded-context-modules-in-one-spring-boot-monolith)
 - [6. Reacting to how a saga ended](#6-reacting-to-how-a-saga-ended)
+- [7. Resilience4j inside a command handler](#7-resilience4j-inside-a-command-handler)
 
 ## 1. Several aggregates in one saga-scoped unit of work
 
@@ -974,6 +984,9 @@ The provider honours the key: charging again with a key it has seen returns the 
 
 ```java
 public String charge(String idempotencyKey, BigDecimal amount) {
+    if (declining) {
+        throw new PaymentDeclinedException("payment declined for key " + idempotencyKey);
+    }
     String paymentId = paymentsByKey.computeIfAbsent(idempotencyKey, key -> "payment-" + key);
     amounts.putIfAbsent(paymentId, amount);
     if (timeoutsLeft > 0) {
@@ -1079,6 +1092,11 @@ Notes:
 - The handler must be among the registered classes (rule R23); with the starter, a bean in the scanned packages.
 - The default `IN_UNIT_OF_WORK` delivery is what you want when the handler's change must commit atomically with the
   step (recipe 1).
+- The handler runs inside a local transaction of its own, which commits the consumed mark and any events the handler
+  records. A handler that calls a remote system holds that transaction open during the call; recipe 7 says what that
+  costs and how to keep it small.
+- A command type can carry its own retry budget, `@Command(delivery = OUTBOX, retry = @RetryPolicy(...))` or the
+  property `saga-forge.transport.commands[<type>].max-attempts`; see [Failure classification](failure-classification.md).
 
 ### When an outbox command fails for good
 
@@ -1086,8 +1104,9 @@ The sending step has committed, so a failing outbox command cannot roll it back.
 and it compensates:
 
 - The transport retries a failed command with its own backoff (`saga-forge.transport.initial-backoff`,
-  `max-backoff`), never the sending step's `@RetryPolicy`. An exception marked `FinalFailure` (anywhere in its cause
-  chain) is not retried.
+  `max-backoff`), never the sending step's `@RetryPolicy`. An exception classified final is not retried: marked
+  `FinalFailure` anywhere in its cause chain, listed in `saga-forge.failures.final-types`, or judged final by a
+  `FailureClassifier` (see [Failure classification](failure-classification.md)).
 - When the transport gives up, `FINAL` after one attempt or `EXHAUSTED` after `saga-forge.transport.max-attempts`, it
   hands the failure to the saga runtime, and the message is set aside (`FINAL_FAILURE` or `MAX_ATTEMPTS`) in the same
   transaction as the saga's reaction. In Spring Kafka's terms the transport is the error handler that retries with a
@@ -1100,8 +1119,9 @@ and it compensates:
 - A command sent by a compensation that fails for good ends the instance `COMPENSATION_FAILED`, with that
   compensation `FAILED`.
 - A report for an instance that has already ended, or that is already compensating, changes nothing: the message is
-  only set aside, with the warning `saga.command.failure.ignored`. Commands sent outside a saga are set aside as
-  before and reported to no one.
+  only set aside, with the warning `saga.command.failure.ignored`. A command sent outside a saga that fails for good
+  is set aside and announced as a `CommandFailed` event in the same transaction (see
+  [Failure classification](failure-classification.md)).
 
 ```java
 public final class CardDeclined extends RuntimeException implements FinalFailure {
@@ -1337,6 +1357,274 @@ Rules:
   would hurt.
 - A rejected order is `COMPENSATED`, not `FAILED`; listen for `SagaCompensated` to react to it.
 
+## 7. Resilience4j inside a command handler
+
+**Problem**: a command handler calls a remote service that is sometimes slow or down. You want a timeout, a circuit
+breaker or a bulkhead around the call, without retrying for minutes while the saga waits.
+
+**Pattern**: put Resilience4j's annotations on the handler bean's method; keep retrying to Saga Forge. With the
+starter and `resilience4j-core` on the classpath, `CallNotPermittedException` (an open breaker) and
+`BulkheadFullException` are classified transient, so the transport or the step's `@RetryPolicy` tries again later
+instead of compensating at once.
+
+```java
+public static class CardGateway {
+
+    private final AtomicInteger calls = new AtomicInteger();
+
+    /** Through a method: a class proxy's own fields are never initialised. */
+    public int calls() {
+        return calls.get();
+    }
+
+    @CircuitBreaker(name = "cards")
+    @CommandHandler
+    public void charge(ChargeCard command) {
+        calls.incrementAndGet();
+        DomainEvents.record(new CardCharged(command.invoiceId()));
+    }
+}
+```
+
+Source: `saga-forge-spring-boot-starter/src/test/java/io/github/gkosharovdev/sagaforge/spring/failure/Resilience4jHandlerAdviceTest.java`.
+
+The advice runs once per handling. While the breaker is open, `ChargeCard` is retried by its budget
+(`saga-forge.transport.max-attempts`, or the command's own) and the handler body is not called; when the budget is
+spent, `BillingSaga` compensates.
+
+Rules:
+
+- Use Resilience4j for what happens inside one call: timeouts (`@TimeLimiter`), breakers, bulkheads, rate limiters.
+  Do not use its `@Retry` for long waits: the handler's transaction and, for an in-unit-of-work command, the saga
+  instance stay held during every retry. Short in-call retries are fine, but the total number of calls is Resilience4j's
+  attempts times the relay's or the step's attempts.
+- What Saga Forge's retry does that Resilience4j's cannot: the relay's backoff survives a restart (the message waits in
+  the store), the attempt count is recorded on the message and the instance, and when attempts run out the saga
+  compensates or a `CommandFailed` event is published.
+- Resilience4j's `ignoreExceptions` only keeps an exception out of the breaker's failure rate; it does not make the
+  exception final for Saga Forge. Classify business rejections with `saga-forge.failures.final-types` or a marker.
+- The handler bean must be proxied by class (CGLIB), Spring Boot's default
+  (`spring.aop.proxy-target-class=true`). An interface-based (JDK) proxy of a `@CommandHandler` bean fails startup,
+  naming the bean. Read state through methods, not fields: a class proxy's own fields are never initialised.
+- Turn the adapter off with `saga-forge.failures.resilience4j.enabled=false`.
+
+### What the handler's transaction holds during a remote call
+
+An outbox command's handler runs inside its unit of work's transaction. Measured against Postgres 16 with Hikari
+(`LazyConnectionContainerTest`), while a service handler waits before its first statement:
+
+| Application `DataSource` | Pool connections in use | Backends `idle in transaction` |
+|---|---|---|
+| Hikari pool | 1 | 0 |
+| `LazyConnectionDataSourceProxy` over the pool | 0 | 0 |
+
+The PostgreSQL driver sends `BEGIN` only with the first statement, so a plain pool holds no lock and no snapshot during
+the call, but it pins a pool connection for as long as the call lasts. Under many slow calls that can exhaust the pool.
+A `LazyConnectionDataSourceProxy` defers taking the connection until the first statement:
+
+```java
+@Bean
+@Primary
+DataSource dataSource(HikariDataSource pool, @Value("${lazy:false}") boolean lazy) {
+    return lazy ? new LazyConnectionDataSourceProxy(pool) : pool;
+}
+
+@Bean
+PlatformTransactionManager transactionManager(DataSource dataSource) {
+    return new DataSourceTransactionManager(dataSource);
+}
+```
+
+Source: `saga-forge-spring-boot-starter/src/test/java/io/github/gkosharovdev/sagaforge/spring/fixtures/lazy/LazyApp.java`.
+
+Make the proxy the application's `DataSource` (the one Saga Forge's storage and the transaction manager use), not a
+second bean beside the pool. It helps only a service handler that calls out before touching the database: an aggregate
+handler loads its aggregate first, so it holds a connection and an open transaction during the call. Make the remote
+call before any database work, or keep the call short with a `@TimeLimiter`.
+
+<!-- docs/guide/failure-classification.md -->
+
+# Failure classification
+
+When a step or an outbox command's handler throws, Saga Forge decides what the failure means before it decides what to
+do:
+
+| Classification | Meaning | A step | An outbox command |
+|---|---|---|---|
+| `TRANSIENT` | trying again may succeed | retried within its `@RetryPolicy` | retried within its budget |
+| `FINAL` | trying again cannot help | not retried; compensates if an earlier unit of work committed | set aside at once; its saga compensates |
+| `EXHAUSTED` | transient, but the retry budget is spent | as `FINAL` | as `FINAL` |
+| `UNCLASSIFIED` | nothing decided | not retried; the saga ends `FAILED` | retried within its budget, then `EXHAUSTED` |
+
+This page shows how to make that decision for exceptions you do not own, such as a domain marked only with jMolecules
+or a client library's exceptions, how to give one outbox command its own retry budget, and how to react when a command
+no saga sent fails for good.
+
+## Where a classification comes from
+
+Every failure is classified once, with one composition shared by the steps and the outbox relay, in this order:
+
+1. An `Error` (an `OutOfMemoryError`, say) is never retried: `UNCLASSIFIED`.
+2. **Failure classifiers**, first verdict wins: the exception type lists of `saga-forge.failures.*`, then your
+   `FailureClassifier` beans in `@Order`, then the Resilience4j adapter when Resilience4j is on the class path.
+3. The **markers**: an exception, or one of its causes, implementing `TransientFailure` or `FinalFailure`.
+4. A step's `@RetryPolicy(retryOn = ...)`, or an outbox command's budget's `retryOn`: `TRANSIENT`.
+5. Otherwise `UNCLASSIFIED`.
+
+A classifier answers for the whole cause chain it is given; it may return no verdict and leave the decision to the
+next one. The markers keep working: a classifier is only consulted first.
+
+## Name exception types final or transient
+
+The simplest classifier is a property. This one makes the mail service's address rejection final, although the
+exception implements no Saga Forge type:
+
+```properties
+saga-forge.failures.final-types=io.github.gkosharovdev.sagaforge.example.spring.AddressRejectedException
+```
+
+Source: `saga-forge-example-spring/src/main/resources/application.properties`
+
+`saga-forge.failures.transient-types` lists the transient ones. A listed type matches subclasses too, anywhere in the
+cause chain; the outermost matching exception decides. One type in both properties fails startup; an exception that
+matches a final and a transient type (a subclass of both) is final.
+
+Without Spring, or in a fixture test, build the same classifier with `ExceptionTypeClassifier`:
+
+```java
+SagaFixture fixture =
+    SagaFixture.of(OrderProcessingSaga.class)
+        .handlers(new PaymentService(provider))
+        .failureClassifier(
+            ExceptionTypeClassifier.builder().finalOn(PaymentDeclinedException.class).build())
+        .build();
+```
+
+Source: `saga-forge-example/src/test/java/io/github/gkosharovdev/sagaforge/example/OrderProcessingSagaFixtureTest.java`
+
+A hand-assembled host passes it to `SagaRuntime.Builder.failureClassifier(...)` and to
+`InMemoryTransport.Builder.failureClassifier(...)`; pass the same classifiers to both.
+
+### A classifier of your own
+
+Implement `FailureClassifier` when a rule is more than a type list, and register it as a bean. The starter's
+Resilience4j adapter is one: it names Resilience4j's rejections (an open breaker, a full bulkhead) transient and
+leaves every other failure to the next classifier.
+
+```java
+public Optional<FailureVerdict> classify(Throwable failure) {
+  Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+  for (Throwable element = failure;
+      element != null && seen.add(element);
+      element = element.getCause()) {
+    if (rejection(element.getClass())) {
+      return Optional.of(FailureVerdict.transientBy(element.getClass()));
+    }
+  }
+  return Optional.empty();
+}
+```
+
+Source: `saga-forge-spring-boot-starter/src/main/java/io/github/gkosharovdev/sagaforge/spring/failure/Resilience4jFailureClassifier.java`
+
+Name the exception that decided (`FailureVerdict.finalBy(type)` or `transientBy(type)`): it is recorded as the
+deciding type. Turn the adapter off with `saga-forge.failures.resilience4j.enabled=false`. A `FailureClassifiers` bean
+replaces the whole composition, property lists and adapter included.
+
+## Give an outbox command its own retry budget
+
+An outbox command uses the transport's global settings (`saga-forge.transport.max-attempts`, `initial-backoff`,
+`max-backoff`) unless its type declares a budget of its own:
+
+```java
+@Command(
+    delivery = CommandDelivery.OUTBOX,
+    retry =
+        @RetryPolicy(
+            maxAttempts = 3,
+            initialBackoffMillis = 1_000,
+            multiplier = 2.0,
+            maxBackoffMillis = 10_000,
+            retryOn = MailboxUnavailableException.class))
+public record SendReceiptCommand(String orderId) {}
+```
+
+Source: `saga-forge-example-spring/src/main/java/io/github/gkosharovdev/sagaforge/example/spring/commands/SendReceiptCommand.java`
+
+The waits are `initialBackoffMillis × multiplier^(n−1)`, capped at `maxBackoffMillis` (0 caps them at the initial
+backoff), between attempts of the relay; they hold no thread and no saga instance. `retry` is allowed only with
+`CommandDelivery.OUTBOX`. A property overrides the attempts for one type without changing its code:
+
+```properties
+saga-forge.transport.commands[com.example.billing.ChargeCard].max-attempts=3
+```
+
+The property also takes `initial-backoff`, `multiplier` and `max-backoff`; `retryOn` comes from the annotation only. A type named in
+the property that is not an outbox command in the model fails startup.
+
+## What a failure records
+
+A saga's compensation trigger, its outcome event's trigger and a `CommandFailed` event carry the failure's **cause
+chain**: `causes().types()`, the exception types from the outermost in (at most 16), and `causes().decidingType()`,
+the type that decided the classification (the listed type, the marker's exception or the `retryOn` match). The
+message of an exception is never stored: it may hold personal data.
+
+## When a command no saga sent fails for good
+
+A command sent outside any saga, from a policy or a controller, has no saga to compensate. When the outbox gives up
+on one, `FINAL` or `EXHAUSTED`, Saga Forge publishes a `CommandFailed` event: through the outbox like an outcome
+event, to no saga, once per command. It carries the command's id (the keyed id when it was sent with an
+`IdempotencyKey`), its type, the classification, the cause chain and the number of attempts; never the command's
+payload or metadata.
+
+In a Spring application it reaches your listeners:
+
+```java
+@EventListener
+public void on(CommandFailed failure) {
+  if (failure.commandType().equals(SendReceiptCommand.class.getName())) {
+    failures.add(failure);
+  }
+}
+```
+
+Source: `saga-forge-example-spring/src/main/java/io/github/gkosharovdev/sagaforge/example/spring/UndeliverableReceipts.java`
+
+To correlate the failure with the business case, send the command with a key and compare `failure.commandId()` with
+`CommandId.keyed(SendReceiptCommand.class, IdempotencyKey.of("receipt", orderId))`. Turn the events off with
+`saga-forge.command-failed-events.enabled=false` (or `SagaRuntime.Builder.commandFailedEvents(false)`); the message
+is still set aside.
+
+A command a saga sent never produces a `CommandFailed`: its saga compensates, and its `SagaCompensated` or `SagaFailed`
+outcome event tells the story.
+
+## Testing
+
+The fixture applies classifiers and command budgets the way the relay does, advancing its clock for the budget's
+waits, and collects `CommandFailed` events:
+
+```java
+Then then =
+    attached
+        .fixture()
+        .whenInvoking(
+            () -> attached.runtime().commandGateway().send(new Mailing.SendWelcome("u-1")))
+        .expectCommandSetAside(Mailing.SendWelcome.class, FailureClassification.FINAL)
+        .expectCommandFailed(Mailing.SendWelcome.class)
+        .expectCommandFailed(Mailing.SendWelcome.class, FailureClassification.FINAL);
+```
+
+Source: `saga-forge-test/src/test/java/io/github/gkosharovdev/sagaforge/test/FixtureFailurePolicyTest.java`
+
+`SagaFixture.Builder.failureClassifier(...)` adds a classifier, `commandFailedEvents(false)` turns the events off, and
+`Then.expectNoCommandFailed()` asserts none. In a Spring context test (see [Spring context tests](spring-context-tests.md))
+the application's classifiers apply and `CommandFailed` reaches its `@EventListener`s, as in
+`saga-forge-example-spring`'s `CommandFailedPolicyContextTest`. Both apply a command type's declared `retry`; neither
+applies the `saga-forge.transport.commands[...]` override.
+
+For Resilience4j inside a handler, and what the handler's transaction holds during a remote call, see the recipe
+[Resilience4j inside a command handler](recipes.md#7-resilience4j-inside-a-command-handler).
+
 <!-- docs/guide/deadlines.md -->
 
 # Deadlines and scheduled commands
@@ -1553,11 +1841,16 @@ public void on(OrderCompletedEvent event) {
 
 Source: `saga-forge-example-spring/src/main/java/io/github/gkosharovdev/sagaforge/example/spring/ReceiptPolicy.java`
 
-Both commands are `@Command(delivery = CommandDelivery.OUTBOX)` types. The handler has no deduplication of its own:
+Both commands are `@Command(delivery = CommandDelivery.OUTBOX)` types. The handler has no deduplication of its own (the
+`receiptFailures` queue lets the example's tests make a mail fail, see [Failure classification](failure-classification.md)):
 
 ```java
 @CommandHandler
 public void handle(SendReceiptCommand command) {
+  RuntimeException failure = receiptFailures.poll();
+  if (failure != null) {
+    throw failure;
+  }
   receipts.add(command.orderId());
 }
 ```
@@ -2940,6 +3233,7 @@ copy Saga Forge's DDL into your own migrations, and Saga Forge's version numbers
 | V4 active standby relay | the leadership table; drops the heartbeat table | 0.4.0 |
 | V5 saga operations | resolutions, compensation rounds, operator columns and indexes | 0.5.0 |
 | V6 process metadata | a `metadata` JSONB column on the instance, history and message-store tables | 0.5.0 |
+| V7 failure causes | a `failure_causes` JSONB column on the instance and history tables | 0.7.0 |
 
 The migrations live at `classpath:io/github/gkosharovdev/sagaforge/storage/postgres/migration`, and Flyway records them
 in `saga_forge_schema_history`. A released version is never changed: a later schema change is always a new version.
@@ -2966,7 +3260,7 @@ the jar expects, by meaning, not by text:
 A failure lists every difference, one per line:
 
 ```text
-Saga Forge's schema does not match V6 (process metadata): 1 failure, 0 warnings.
+Saga Forge's schema does not match V7 (failure causes): 1 failure, 0 warnings.
   FAILURE saga_context: column last_modified_at is missing (expected timestamp with time zone NOT NULL)
 ```
 
@@ -2997,7 +3291,7 @@ then checks the result, then starts the runtime. Your Flyway settings (`spring.f
 apply each version and the others find it applied.
 
 Because your tables are already in the schema, Saga Forge's history starts with a baseline row at version 0, then
-records V1 to V6:
+records V1 to V7:
 
 ```text
  version | description             | type
@@ -3005,7 +3299,7 @@ records V1 to V6:
  0       | << Flyway Baseline >>   | BASELINE
  1       | base schema             | SQL
  ...
- 6       | process metadata        | SQL
+ 7       | failure causes          | SQL
 ```
 
 Never copy Saga Forge's migrations into your own migration location: the numbers would clash with yours, and each
@@ -3131,6 +3425,15 @@ Further constraints of the model:
   (G-019-03); an `EventReceiver` decorator must forward `receive(EventDelivery)`, or delivered metadata is lost and the
   thread's is captured instead (G-019-04); metadata is stored and shown in the `sagas` endpoint unredacted, so keep
   secrets and personal data out of it (G-019-06).
+
+- **Failure classification** (see [Failure classification](failure-classification.md)): a hand-assembled host
+  passes classifiers to the runtime and the transport separately, so the two can disagree; the starter passes one
+  composition to both (G-022-01). `CommandFailed` carries no process metadata, so a command sent without a key can be
+  told apart only by its type and id (G-022-02). Spring Framework's own `@Retryable` and `@ConcurrencyLimit` have no
+  adapter: their rejections are unclassified unless you list them (G-022-03). An `Outbox` bean that is also another
+  Saga Forge SPI than the `EventDispatcher` fails startup (G-022-04). A command budget's `retryOn` is set on the
+  annotation only, not by property (G-022-05). The fixture and Spring context tests apply a command's declared
+  `retry`, not the `saga-forge.transport.commands[...]` override (G-022-08).
 
 - **Keyed commands** (see [Commands from policies](policies.md)): a key is used only while its message is retained;
   after the retention sweep removed it, the same key stores a new command (G-021-03). A repeat is dropped without

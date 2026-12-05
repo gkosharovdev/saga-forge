@@ -37,6 +37,14 @@ public final class StarterPostgres {
     return dataSource;
   }
 
+  public static String username() {
+    return POSTGRES.getUsername();
+  }
+
+  public static String password() {
+    return POSTGRES.getPassword();
+  }
+
   public static String jdbcUrl() {
     return POSTGRES.getJdbcUrl();
   }

@@ -6,6 +6,7 @@ import io.github.gkosharovdev.sagaforge.core.annotation.Command;
 import io.github.gkosharovdev.sagaforge.core.annotation.CommandDelivery;
 import io.github.gkosharovdev.sagaforge.core.annotation.CommandHandler;
 import io.github.gkosharovdev.sagaforge.core.annotation.DomainEvent;
+import io.github.gkosharovdev.sagaforge.core.annotation.RetryPolicy;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -93,6 +94,12 @@ final class SagaForgeAnnotations implements DomainTypeResolver {
   static CommandDelivery delivery(Class<?> commandType) {
     Command command = commandType.getAnnotation(Command.class);
     return command == null ? CommandDelivery.IN_UNIT_OF_WORK : command.delivery();
+  }
+
+  /** The retry budget a {@code @Command} type declares; empty for any other type (022). */
+  static List<RetryPolicy> commandRetry(Class<?> commandType) {
+    Command command = commandType.getAnnotation(Command.class);
+    return command == null ? List.of() : List.of(command.retry());
   }
 
   private static Marker marker(String display) {

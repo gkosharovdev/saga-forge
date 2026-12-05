@@ -80,6 +80,11 @@ class PlainJavaAcceptanceTest extends TransportAcceptanceSuite {
     }
 
     @Override
+    public void send(Object command) {
+      engine.commandGateway().send(command);
+    }
+
+    @Override
     public boolean propagatesMetadata() {
       return true;
     }

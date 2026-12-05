@@ -1,5 +1,6 @@
 package io.github.gkosharovdev.sagaforge.runtime.internal;
 
+import io.github.gkosharovdev.sagaforge.core.command.CommandFailed;
 import io.github.gkosharovdev.sagaforge.core.command.CommandGateway;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.spi.DomainEventScope;
@@ -142,6 +143,14 @@ final class WorkContext {
    */
   void reportFailure(Throwable failure) {
     unitOfWork.failed(failure);
+  }
+
+  /**
+   * Appends {@code event} last to this unit of work's batch when it commits (022); standalone scope
+   * only.
+   */
+  void announce(CommandFailed event) {
+    unitOfWork.announce(event);
   }
 
   /** Throws the first reported failure, if any. */

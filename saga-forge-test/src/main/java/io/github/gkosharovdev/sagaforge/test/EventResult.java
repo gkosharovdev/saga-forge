@@ -1,5 +1,6 @@
 package io.github.gkosharovdev.sagaforge.test;
 
+import io.github.gkosharovdev.sagaforge.core.command.CommandFailed;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.HandlingOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.HandlingReport;
@@ -26,6 +27,7 @@ public final class EventResult {
   private final List<FixtureLogger.Logged> logged;
   private final List<SagaOutcome> outcomeEvents;
   private final List<CommandSetAside> setAside;
+  private final List<CommandFailed> commandFailures;
 
   EventResult(
       Object event,
@@ -37,7 +39,8 @@ public final class EventResult {
       List<RuntimeException> outboxFailures,
       List<FixtureLogger.Logged> logged,
       List<SagaOutcome> outcomeEvents,
-      List<CommandSetAside> setAside) {
+      List<CommandSetAside> setAside,
+      List<CommandFailed> commandFailures) {
     this.event = event;
     this.reports = List.copyOf(reports);
     this.commands = List.copyOf(commands);
@@ -48,6 +51,7 @@ public final class EventResult {
     this.logged = List.copyOf(logged);
     this.outcomeEvents = List.copyOf(outcomeEvents);
     this.setAside = List.copyOf(setAside);
+    this.commandFailures = List.copyOf(commandFailures);
   }
 
   /** The published event. */
@@ -111,6 +115,16 @@ public final class EventResult {
    */
   public List<SagaOutcome> outcomeEvents() {
     return outcomeEvents;
+  }
+
+  /**
+   * The {@code CommandFailed} events committed while the event and its consequences were handled,
+   * in commit order: one per outbox command sent outside any saga that was given up on; empty when
+   * the fixture was built with {@code commandFailedEvents(false)} ({@code
+   * specs/022-outbox-failure-policy}).
+   */
+  public List<CommandFailed> commandFailures() {
+    return commandFailures;
   }
 
   /**

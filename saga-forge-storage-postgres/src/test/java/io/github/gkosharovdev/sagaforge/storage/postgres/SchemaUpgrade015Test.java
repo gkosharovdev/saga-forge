@@ -79,8 +79,9 @@ class SchemaUpgrade015Test {
               .as(table)
               .containsExactlyInAnyOrderElementsOf(
                   columns(statement, FRESH, table).stream()
-                      // 019 added the metadata column after 015.
+                      // 019 added the metadata column after 015, 022 the failure_causes column.
                       .filter(column -> !column.startsWith("metadata "))
+                      .filter(column -> !column.startsWith("failure_causes "))
                       .toList());
         }
         assertThat(

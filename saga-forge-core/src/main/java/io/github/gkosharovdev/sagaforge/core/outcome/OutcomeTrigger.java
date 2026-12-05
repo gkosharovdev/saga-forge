@@ -2,6 +2,7 @@ package io.github.gkosharovdev.sagaforge.core.outcome;
 
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTrigger;
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTriggerKind;
+import io.github.gkosharovdev.sagaforge.core.failure.FailureCauses;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
 import io.github.gkosharovdev.sagaforge.core.operations.OperatorRequest;
 import java.time.Instant;
@@ -28,6 +29,11 @@ import java.time.Instant;
  *     outbox command; otherwise {@code null} ({@code specs/012-outbox-command-failure-feedback})
  * @param deadlineName for {@code DEADLINE_EXPIRED}: the expired deadline; otherwise {@code null}
  *     ({@code specs/017-saga-deadlines})
+ * @param operatorRequest for {@code OPERATOR_REQUEST}: who asked and why; otherwise {@code null}
+ * @param causes for a failure: the cause chain, starting with {@code causeType}, and the type that
+ *     decided its classification; otherwise {@code null}. A {@code null} with a {@code causeType}
+ *     becomes {@link FailureCauses#unknown(String) unknown(causeType)} ({@code
+ *     specs/022-outbox-failure-policy})
  */
 public record OutcomeTrigger(
     CompensationTriggerKind kind,
@@ -38,7 +44,8 @@ public record OutcomeTrigger(
     Instant at,
     String commandType,
     String deadlineName,
-    OperatorRequest operatorRequest) {
+    OperatorRequest operatorRequest,
+    FailureCauses causes) {
 
   /** Validates every component. */
   public OutcomeTrigger {
@@ -83,6 +90,43 @@ public record OutcomeTrigger(
       throw new IllegalArgumentException(
           "deadlineName must be null unless kind is DEADLINE_EXPIRED");
     }
+    if (causeType == null) {
+      if (causes != null) {
+        throw new IllegalArgumentException("causes must be null when causeType is null");
+      }
+    } else if (causes == null) {
+      causes = FailureCauses.unknown(causeType);
+    } else if (!causes.outermost().equals(causeType)) {
+      throw new IllegalArgumentException(
+          "causes must start with causeType "
+              + causeType
+              + ", but start with "
+              + causes.outermost());
+    }
+  }
+
+  /** A trigger without the cause chain, as before {@code specs/022-outbox-failure-policy}. */
+  public OutcomeTrigger(
+      CompensationTriggerKind kind,
+      String stepName,
+      FailureClassification classification,
+      String causeType,
+      Integer attempts,
+      Instant at,
+      String commandType,
+      String deadlineName,
+      OperatorRequest operatorRequest) {
+    this(
+        kind,
+        stepName,
+        classification,
+        causeType,
+        attempts,
+        at,
+        commandType,
+        deadlineName,
+        operatorRequest,
+        null);
   }
 
   /** A trigger no operator asked for, as before {@code specs/015-saga-operations}. */
@@ -140,7 +184,8 @@ public record OutcomeTrigger(
           trigger.at(),
           null,
           trigger.deadlineName(),
-          trigger.operatorRequest());
+          trigger.operatorRequest(),
+          null);
     }
     return new OutcomeTrigger(
         trigger.kind(),
@@ -151,6 +196,7 @@ public record OutcomeTrigger(
         trigger.at(),
         trigger.commandType(),
         null,
-        trigger.operatorRequest());
+        trigger.operatorRequest(),
+        trigger.failure().causes());
   }
 }

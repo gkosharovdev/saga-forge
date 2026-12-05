@@ -28,6 +28,8 @@ CREATE TABLE saga_instance (
     compensation_round  INT NOT NULL DEFAULT 0,
     -- The process metadata the instance was started with (specs/019-process-metadata); '{}' when none.
     metadata            JSONB NOT NULL DEFAULT '{}'::jsonb,
+    -- The failure's cause chain and deciding type (specs/022-outbox-failure-policy); NULL without a failure.
+    failure_causes      JSONB,
     CONSTRAINT resolution_only_when_failed
         CHECK (resolution IS NULL OR status IN ('FAILED', 'COMPENSATION_FAILED')),
     CONSTRAINT compensation_round_not_negative
@@ -87,6 +89,8 @@ CREATE TABLE saga_lifecycle_history (
     operator_reason     TEXT,
     -- The metadata of the delivery that wrote the entry, else the instance's (specs/019-process-metadata).
     metadata            JSONB NOT NULL DEFAULT '{}'::jsonb,
+    -- The failure's cause chain and deciding type (specs/022-outbox-failure-policy); NULL without a failure.
+    failure_causes      JSONB,
     PRIMARY KEY (saga_id, sequence_number)
 );
 

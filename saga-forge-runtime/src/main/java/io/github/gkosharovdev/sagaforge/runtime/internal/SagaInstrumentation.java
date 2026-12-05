@@ -72,6 +72,10 @@ final class SagaInstrumentation {
   static final AttributeKey<Long> RETRY_WAIT = AttributeKey.longKey("saga_forge.retry.wait");
   static final AttributeKey<String> FAILURE_CLASSIFICATION =
       AttributeKey.stringKey("saga_forge.failure.classification");
+  static final AttributeKey<String> FAILURE_CLASSIFICATION_SOURCE =
+      AttributeKey.stringKey("saga_forge.failure.classification.source");
+  static final AttributeKey<String> FAILURE_DECIDING_TYPE =
+      AttributeKey.stringKey("saga_forge.failure.deciding_type");
   static final AttributeKey<String> STEP_NAME = AttributeKey.stringKey("saga_forge.step");
   static final AttributeKey<String> COMMAND_TYPE =
       AttributeKey.stringKey("saga_forge.command.type");

@@ -48,15 +48,15 @@ class LifecycleEntryRowsTest {
   }
 
   @Test
-  @DisplayName("INSERT_HISTORY names the seventeen columns in bind order")
-  void insertNamesSeventeenColumnsInBindOrder() {
+  @DisplayName("INSERT_HISTORY names the eighteen columns in bind order")
+  void insertNamesEighteenColumnsInBindOrder() {
     assertThat(LifecycleEntryRows.INSERT_HISTORY)
         .contains(
             "(saga_id, sequence_number, kind, step_name, touched_aggregates, outcome_step, "
                 + "failure_step_name, failure_cause_type, failure_message, failure_failed_at, "
                 + "failure_classification, failure_attempts, occurred_at, compensation_trigger, operator, "
-                + "operator_reason, metadata)")
+                + "operator_reason, metadata, failure_causes)")
         .contains(
-            "VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::jsonb)");
+            "VALUES (?, ?, ?, ?, ?::jsonb, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?::jsonb, ?::jsonb)");
   }
 }

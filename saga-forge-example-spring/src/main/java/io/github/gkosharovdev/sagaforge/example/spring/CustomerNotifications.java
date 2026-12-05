@@ -4,6 +4,8 @@ import io.github.gkosharovdev.sagaforge.core.annotation.CommandHandler;
 import io.github.gkosharovdev.sagaforge.example.spring.commands.RequestReviewCommand;
 import io.github.gkosharovdev.sagaforge.example.spring.commands.SendReceiptCommand;
 import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.springframework.stereotype.Service;
 
@@ -16,15 +18,30 @@ public class CustomerNotifications {
 
   private final List<String> receipts = new CopyOnWriteArrayList<>();
   private final List<String> reviewRequests = new CopyOnWriteArrayList<>();
+  private final Queue<RuntimeException> receiptFailures = new ConcurrentLinkedQueue<>();
 
   @CommandHandler
   public void handle(SendReceiptCommand command) {
+    RuntimeException failure = receiptFailures.poll();
+    if (failure != null) {
+      throw failure;
+    }
     receipts.add(command.orderId());
   }
 
   @CommandHandler
   public void handle(RequestReviewCommand command) {
     reviewRequests.add(command.orderId());
+  }
+
+  /**
+   * Makes the next {@code times} receipts fail with {@code failure}, as an outside mail service
+   * might.
+   */
+  public void failNextReceipts(RuntimeException failure, int times) {
+    for (int i = 0; i < times; i++) {
+      receiptFailures.add(failure);
+    }
   }
 
   /**

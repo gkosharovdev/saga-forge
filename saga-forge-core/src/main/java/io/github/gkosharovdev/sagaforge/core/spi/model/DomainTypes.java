@@ -1,6 +1,7 @@
 package io.github.gkosharovdev.sagaforge.core.spi.model;
 
 import io.github.gkosharovdev.sagaforge.core.annotation.CommandDelivery;
+import io.github.gkosharovdev.sagaforge.core.annotation.RetryPolicy;
 import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypeResolver.RoleMarker;
 import java.lang.reflect.Executable;
 import java.lang.reflect.Member;
@@ -292,6 +293,18 @@ public final class DomainTypes {
    */
   public CommandDelivery delivery(Class<?> commandType) {
     return SagaForgeAnnotations.delivery(commandType);
+  }
+
+  /**
+   * The durable retry budget a command type declares: Saga Forge's {@code @Command(retry = ...)},
+   * else none; other vocabularies declare no budget, a host property sets it instead ({@code
+   * specs/022-outbox-failure-policy}).
+   *
+   * @param commandType a command type
+   * @return its declared policies, usually zero or one (rule R34 rejects more)
+   */
+  public List<RetryPolicy> commandRetry(Class<?> commandType) {
+    return SagaForgeAnnotations.commandRetry(commandType);
   }
 
   /**

@@ -1,5 +1,7 @@
 package io.github.gkosharovdev.sagaforge.transport.inmemory.internal;
 
+import io.github.gkosharovdev.sagaforge.core.failure.ClassificationSource;
+import io.github.gkosharovdev.sagaforge.core.failure.ClassifiedFailure;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageStatus;
 import io.github.gkosharovdev.sagaforge.core.spi.store.StoredMessage;
@@ -67,6 +69,12 @@ public final class TransportInstrumentation {
   static final AttributeKey<Boolean> COMMAND_REPORTED =
       AttributeKey.booleanKey("saga_forge.command.reported");
   static final AttributeKey<String> CLASSIFICATION = AttributeKey.stringKey("classification");
+  static final AttributeKey<String> CLASSIFICATION_SOURCE =
+      AttributeKey.stringKey("classification.source");
+  static final AttributeKey<String> COMMAND_CLASSIFICATION_SOURCE =
+      AttributeKey.stringKey("saga_forge.command.classification.source");
+  static final AttributeKey<String> COMMAND_DECIDING_TYPE =
+      AttributeKey.stringKey("saga_forge.command.deciding_type");
   static final String COMMAND_FAILURES = "saga_forge.command.failures";
 
   /** Keyed commands not stored because their id was already stored (021). */
@@ -308,8 +316,19 @@ public final class TransportInstrumentation {
    * @param classification {@code FINAL} or {@code EXHAUSTED}
    */
   public void commandReported(FailureClassification classification) {
+    commandReported(classification, ClassificationSource.NONE);
+  }
+
+  /** Counts a reported command failure with what decided its classification (022). */
+  public void commandReported(FailureClassification classification, ClassificationSource source) {
     try {
-      commandFailures.add(1, Attributes.of(CLASSIFICATION, lowerCase(classification)));
+      commandFailures.add(
+          1,
+          Attributes.of(
+              CLASSIFICATION,
+              lowerCase(classification),
+              CLASSIFICATION_SOURCE,
+              source.name().toLowerCase(java.util.Locale.ROOT)));
     } catch (RuntimeException failure) {
       failed(COMMAND_FAILURES, failure);
     }
@@ -379,17 +398,37 @@ public final class TransportInstrumentation {
       }
     }
 
+    /** Records the classification, what decided it and the deciding type, if any (022). */
+    public void classified(ClassifiedFailure classified) {
+      classified(classified.classification());
+      try {
+        span.setAttribute(
+            COMMAND_CLASSIFICATION_SOURCE,
+            classified.source().name().toLowerCase(java.util.Locale.ROOT));
+        if (classified.causes().decidingType() != null) {
+          span.setAttribute(COMMAND_DECIDING_TYPE, classified.causes().decidingType());
+        }
+      } catch (RuntimeException broken) {
+        failed(DELIVERY, broken);
+      }
+    }
+
     /**
      * Records that the failed command was reported to its saga as {@code classification}, and
      * counts it.
      */
     public void reported(FailureClassification classification) {
+      reported(classification, ClassificationSource.NONE);
+    }
+
+    /** As {@link #reported(FailureClassification)}, counting what decided it (022). */
+    public void reported(FailureClassification classification, ClassificationSource source) {
       try {
         span.setAttribute(COMMAND_REPORTED, true);
       } catch (RuntimeException broken) {
         failed(DELIVERY, broken);
       }
-      commandReported(classification);
+      commandReported(classification, source);
     }
 
     @Override

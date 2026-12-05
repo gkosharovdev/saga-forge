@@ -1,5 +1,6 @@
 package io.github.gkosharovdev.sagaforge.runtime.internal;
 
+import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.spi.AggregateEventSource;
 import io.github.gkosharovdev.sagaforge.core.spi.AggregateResolver;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandInterceptor;
@@ -56,6 +57,10 @@ import java.util.function.Function;
  *     supporting wins; none by default (specs/016-marker-spi-jmolecules)
  * @param metadataAccessor captures and restores process metadata on the host's threads; {@link
  *     MetadataAccessor#NONE} by default (specs/019-process-metadata)
+ * @param failureClassifiers classify a failed attempt before the markers and {@code retryOn};
+ *     {@link FailureClassifiers#none()} by default (specs/022-outbox-failure-policy)
+ * @param commandFailedEvents whether a given-up outbox command no saga sent is announced as a
+ *     {@code CommandFailed} event; {@code true} by default (specs/022-outbox-failure-policy)
  */
 public record EngineSettings(
     StorageProvider storage,
@@ -77,7 +82,9 @@ public record EngineSettings(
     Function<String, Optional<String>> properties,
     DomainTypes domainTypes,
     List<AggregateEventSource> aggregateEventSources,
-    MetadataAccessor metadataAccessor) {
+    MetadataAccessor metadataAccessor,
+    FailureClassifiers failureClassifiers,
+    boolean commandFailedEvents) {
 
   /**
    * @throws IllegalArgumentException if a component is {@code null} or a list holds {@code null}
@@ -99,9 +106,105 @@ public record EngineSettings(
     requireNonNull(properties, "properties");
     requireNonNull(domainTypes, "domainTypes");
     requireNonNull(metadataAccessor, "metadataAccessor");
+    requireNonNull(failureClassifiers, "failureClassifiers");
     aggregateResolvers = copyOf(aggregateResolvers, "aggregateResolvers");
     parameterResolvers = copyOf(parameterResolvers, "parameterResolvers");
     aggregateEventSources = copyOf(aggregateEventSources, "aggregateEventSources");
+  }
+
+  /** Settings that announce {@code CommandFailed} events, the default. */
+  public EngineSettings(
+      StorageProvider storage,
+      SagaContextStore contextStore,
+      TransactionBoundary transactions,
+      EventDispatcher dispatcher,
+      HandlerInstanceProvider handlerInstances,
+      List<AggregateResolver> aggregateResolvers,
+      List<HandlerParameterResolver> parameterResolvers,
+      Optional<SagaObjectProvider> sagaObjects,
+      Outbox outbox,
+      Outbox.Timing outboxTiming,
+      TimeAndIdentity sources,
+      RetrySettings retry,
+      CommandInterceptor commandInterceptor,
+      OpenTelemetry openTelemetry,
+      SagaTelemetrySettings telemetry,
+      boolean outcomeEvents,
+      Function<String, Optional<String>> properties,
+      DomainTypes domainTypes,
+      List<AggregateEventSource> aggregateEventSources,
+      MetadataAccessor metadataAccessor,
+      FailureClassifiers failureClassifiers) {
+    this(
+        storage,
+        contextStore,
+        transactions,
+        dispatcher,
+        handlerInstances,
+        aggregateResolvers,
+        parameterResolvers,
+        sagaObjects,
+        outbox,
+        outboxTiming,
+        sources,
+        retry,
+        commandInterceptor,
+        openTelemetry,
+        telemetry,
+        outcomeEvents,
+        properties,
+        domainTypes,
+        aggregateEventSources,
+        metadataAccessor,
+        failureClassifiers,
+        true);
+  }
+
+  /** Settings without failure classifiers, as before specs/022-outbox-failure-policy. */
+  public EngineSettings(
+      StorageProvider storage,
+      SagaContextStore contextStore,
+      TransactionBoundary transactions,
+      EventDispatcher dispatcher,
+      HandlerInstanceProvider handlerInstances,
+      List<AggregateResolver> aggregateResolvers,
+      List<HandlerParameterResolver> parameterResolvers,
+      Optional<SagaObjectProvider> sagaObjects,
+      Outbox outbox,
+      Outbox.Timing outboxTiming,
+      TimeAndIdentity sources,
+      RetrySettings retry,
+      CommandInterceptor commandInterceptor,
+      OpenTelemetry openTelemetry,
+      SagaTelemetrySettings telemetry,
+      boolean outcomeEvents,
+      Function<String, Optional<String>> properties,
+      DomainTypes domainTypes,
+      List<AggregateEventSource> aggregateEventSources,
+      MetadataAccessor metadataAccessor) {
+    this(
+        storage,
+        contextStore,
+        transactions,
+        dispatcher,
+        handlerInstances,
+        aggregateResolvers,
+        parameterResolvers,
+        sagaObjects,
+        outbox,
+        outboxTiming,
+        sources,
+        retry,
+        commandInterceptor,
+        openTelemetry,
+        telemetry,
+        outcomeEvents,
+        properties,
+        domainTypes,
+        aggregateEventSources,
+        metadataAccessor,
+        FailureClassifiers.none(),
+        true);
   }
 
   /** Settings without a metadata accessor, as before specs/019-process-metadata. */

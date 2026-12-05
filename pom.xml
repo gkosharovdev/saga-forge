@@ -73,6 +73,8 @@
         <opentelemetry.version>1.62.0</opentelemetry.version>
         <!-- 018: the version Spring Boot 4.1.x manages; optional in the starter, test scope in the Postgres module -->
         <flyway.version>12.4.0</flyway.version>
+        <!-- 022: optional in the starter (failure classifier adapter); not managed by Spring Boot 4.1 -->
+        <resilience4j.version>2.3.0</resilience4j.version>
         <!-- Release profile: whether a validated deployment is published without a manual step in the portal -->
         <central.autoPublish>false</central.autoPublish>
         <spotless.version>2.46.1</spotless.version>

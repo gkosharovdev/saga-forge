@@ -39,6 +39,8 @@ public class SagaForgeProperties {
   private final Telemetry telemetry = new Telemetry();
 
   private final OutcomeEvents outcomeEvents = new OutcomeEvents();
+  private final CommandFailedEvents commandFailedEvents = new CommandFailedEvents();
+  private final Failures failures = new Failures();
   private final JMolecules jmolecules = new JMolecules();
 
   private final Recovery recovery = new Recovery();
@@ -146,6 +148,14 @@ public class SagaForgeProperties {
 
   public OutcomeEvents getOutcomeEvents() {
     return outcomeEvents;
+  }
+
+  public CommandFailedEvents getCommandFailedEvents() {
+    return commandFailedEvents;
+  }
+
+  public Failures getFailures() {
+    return failures;
   }
 
   public JMolecules getJmolecules() {
@@ -272,6 +282,86 @@ public class SagaForgeProperties {
 
     public void setExposeContextValues(boolean exposeContextValues) {
       this.exposeContextValues = exposeContextValues;
+    }
+  }
+
+  /**
+   * {@code saga-forge.command-failed-events.*}: the event announcing that an outbox command no saga
+   * sent failed for good (specs/022-outbox-failure-policy).
+   */
+  public static class CommandFailedEvents {
+
+    /**
+     * Whether an outbox command no saga sent that failed for good is announced as a CommandFailed
+     * event, in the transaction that sets it aside.
+     */
+    private boolean enabled = true;
+
+    public boolean isEnabled() {
+      return enabled;
+    }
+
+    public void setEnabled(boolean enabled) {
+      this.enabled = enabled;
+    }
+  }
+
+  /**
+   * {@code saga-forge.failures.*}: how failed attempts of steps and outbox commands are classified
+   * (specs/022-outbox-failure-policy).
+   */
+  public static class Failures {
+
+    /**
+     * Exception types (fully qualified class names) whose failures are final: not retried, the
+     * sending saga compensates at once. Matched along the cause chain, subclasses included.
+     */
+    private List<String> finalTypes = new ArrayList<>();
+
+    /**
+     * Exception types (fully qualified class names) whose failures are transient: retried within
+     * the retry budget. Matched along the cause chain, subclasses included.
+     */
+    private List<String> transientTypes = new ArrayList<>();
+
+    private final Resilience4j resilience4j = new Resilience4j();
+
+    public List<String> getFinalTypes() {
+      return finalTypes;
+    }
+
+    public void setFinalTypes(List<String> finalTypes) {
+      this.finalTypes = finalTypes;
+    }
+
+    public List<String> getTransientTypes() {
+      return transientTypes;
+    }
+
+    public void setTransientTypes(List<String> transientTypes) {
+      this.transientTypes = transientTypes;
+    }
+
+    public Resilience4j getResilience4j() {
+      return resilience4j;
+    }
+
+    /** {@code saga-forge.failures.resilience4j.*}. */
+    public static class Resilience4j {
+
+      /**
+       * Whether an open circuit breaker (CallNotPermittedException) and a full bulkhead
+       * (BulkheadFullException) are classified transient, when Resilience4j is on the class path.
+       */
+      private boolean enabled = true;
+
+      public boolean isEnabled() {
+        return enabled;
+      }
+
+      public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+      }
     }
   }
 

@@ -31,6 +31,7 @@ final class OrderingKeys {
       return "saga:" + outcome.sagaId();
     }
     if (!domainTypes.isDomainEvent(event.getClass())) {
+      // A CommandFailed (022) or any other framework event without a saga: no ordering key.
       return null;
     }
     List<IdentifierMember> links = domainTypes.identifiers(event.getClass());
