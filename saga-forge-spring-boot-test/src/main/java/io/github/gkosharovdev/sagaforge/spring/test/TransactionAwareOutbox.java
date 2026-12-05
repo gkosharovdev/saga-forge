@@ -54,6 +54,11 @@ final class TransactionAwareOutbox implements Outbox {
   }
 
   @Override
+  public boolean reschedule(String messageId, java.time.Instant at) {
+    return delegate.reschedule(messageId, at);
+  }
+
+  @Override
   public void committed(OutgoingMessages batch) {
     if (phase.holdsBack()) {
       TransactionSynchronizationManager.registerSynchronization(

@@ -111,4 +111,79 @@ public interface CommandGateway {
   default boolean cancel(ScheduledCommandId id) {
     throw new UnsupportedOperationException("this CommandGateway cannot cancel scheduled commands");
   }
+
+  /**
+   * Sends {@code command} with the sender's idempotency key ({@code
+   * specs/021-sender-command-identity}). The command's {@link CommandId} is {@link
+   * CommandId#keyed(Class, IdempotencyKey) keyed(type, key)}, from a saga step with the step's
+   * scope added; a handler that passes {@code commandId.value()} on as its idempotency key
+   * therefore sees the same value whoever sends the command and however often.
+   *
+   * <ul>
+   *   <li>For a {@code @Command(delivery = OUTBOX)} type, the message is stored with the keyed
+   *       value as its id. If the message store still holds a message with that id, in any status,
+   *       nothing is stored: the repeat is logged ({@code saga.command.duplicate}) and counted, and
+   *       {@code send} returns normally. A key stays used while its message is retained, so after
+   *       the store's retention window removes a consumed message, the same key is stored again.
+   *   <li>For an immediate type, the handler runs now with the keyed identity. A repeat in the same
+   *       unit of work is skipped; in separate units of work the handler runs each time and
+   *       deduplicates by {@code commandId.value()}.
+   * </ul>
+   *
+   * <p>The default implementation throws {@link UnsupportedOperationException}.
+   *
+   * @param command the command to dispatch; non-null, its class annotated {@code @Command}
+   * @param key the sender's key; non-null
+   * @throws IllegalArgumentException if {@code command} or {@code key} is {@code null}, or the
+   *     command's class is not annotated {@code @Command}
+   * @throws NoCommandHandlerException if no {@code @CommandHandler} exists for the command's type
+   * @throws UnsupportedOperationException if this gateway, its outbox or its message store cannot
+   *     send keyed commands
+   */
+  default void send(Object command, IdempotencyKey key) {
+    throw new UnsupportedOperationException("this CommandGateway cannot send keyed commands");
+  }
+
+  /**
+   * Schedules {@code command} as {@link #schedule(Object, java.time.Instant)} does, with the
+   * sender's idempotency key ({@code specs/021-sender-command-identity}). The stored message's id
+   * and the returned handle's value are {@code CommandId.keyed(type, key).value()}, so {@link
+   * ScheduledCommandId#of(Class, IdempotencyKey)} gives the same handle. If a message with that id
+   * is still retained, in any status, nothing is stored and the same handle is returned: the first
+   * due time and payload stand; move it with {@link #reschedule(ScheduledCommandId,
+   * java.time.Instant)}.
+   *
+   * <p>The default implementation throws {@link UnsupportedOperationException}.
+   *
+   * @param command the command; non-null, its class annotated {@code @Command(delivery = OUTBOX)}
+   * @param at when it becomes due; a time in the past is due at once
+   * @param key the sender's key; non-null
+   * @return the handle, equal to {@code ScheduledCommandId.of(command.getClass(), key)}
+   * @throws IllegalArgumentException if an argument is {@code null}, or the command's type is not
+   *     an outbox command
+   * @throws UnsupportedOperationException if the outbox cannot schedule messages
+   */
+  default ScheduledCommandId schedule(Object command, java.time.Instant at, IdempotencyKey key) {
+    throw new UnsupportedOperationException("this CommandGateway cannot schedule keyed commands");
+  }
+
+  /**
+   * Moves a scheduled command that is still pending to a new due time, in the caller's unit of work
+   * (or one of its own) ({@code specs/021-sender-command-identity}). A command scheduled earlier in
+   * the same unit of work gets the new time before it is stored. Works for keyed handles and for
+   * handles {@link #schedule(Object, java.time.Instant)} returned.
+   *
+   * <p>The default implementation throws {@link UnsupportedOperationException}.
+   *
+   * @param id the handle; non-null
+   * @param at the new due time; non-null, a time in the past is due at once
+   * @return whether the command was moved; {@code false} if it is being delivered, was handled,
+   *     cancelled or set aside, has failed an attempt already, was not scheduled, or is unknown
+   * @throws IllegalArgumentException if an argument is {@code null}
+   * @throws UnsupportedOperationException if the outbox cannot schedule messages
+   */
+  default boolean reschedule(ScheduledCommandId id, java.time.Instant at) {
+    throw new UnsupportedOperationException(
+        "this CommandGateway cannot reschedule scheduled commands");
+  }
 }

@@ -306,6 +306,24 @@
   outside the scanned packages whose signatures cannot be resolved (inside them startup still fails, naming the class),
   and `SagaForgeHealthIndicator` reports `ATTENTION` (not `DOWN`) while messages are set aside, so the overall
   `/actuator/health` stays `UP` unless the host lists `attention` in Boot's status order.
+- Implemented and tested, including container suites, added by `specs/021-sender-command-identity` (closes G-ADOPT-06 and
+  G-ADOPT-09; narrows G-020-09): sender-supplied command identity. Core gains `core.command.IdempotencyKey` (1 to 16
+  non-blank parts of up to 1,024 characters), `CommandId.keyed(type, key)` (a name-based UUID over the type and the
+  parts; component `keyed`) and `inStep(sagaId, step, ordinal)` (saga scope, same value), `ScheduledCommandId.of(type,
+  key)`, the default `CommandGateway.send(command, key)`/`schedule(command, at, key)`/`reschedule(id, at)`, and the
+  default SPI methods `Outbox.reschedule`, `MessageStore.appendIfAbsent` (returns the skipped ids) and
+  `MessageStore.reschedule` (waiting, scheduled, never attempted). The runtime's `EngineCommandGateway` skips a keyed
+  repeat in one unit of work (`BoundUnitOfWork.claimKeyed`); a keyed schedule uses the keyed value as message id. The
+  in-memory transport's `LogAppender` sends keyed entries through `appendIfAbsent` and logs `saga.command.duplicate`
+  (counter `saga_forge.command.duplicates`); `PostgresMessageStore` uses `ON CONFLICT (message_id) DO NOTHING` (no
+  schema change, `PayloadCodec` writes `"keyed": true` only when keyed); `ModulithMessageStore.appendIfAbsent` inserts
+  the delivery record first and creates the registry publication only for an inserted one, and refuses `reschedule`.
+  The fixture's `LoopBackTransport` drops keyed repeats until `reset()` (`KeyedMessageIds`, a rollback participant).
+  Property 51. The Spring example's `ReceiptPolicy` (keyed send and schedule from a `@TransactionalEventListener`) and
+  `KeyedPolicyContextTest`. Guide page `docs/guide/policies.md`.
+- With 021 (sender-supplied command identity) the whole build, container suites included (`mvn -Pcontainer-tests verify`),
+  passed on 2026-12-05 (2,594 tests, 0 failures; 8 skipped, as with 020); the release build `-P release` with Javadoc
+  also passes.
 - Released to Maven Central (memory.md DEC-REL-01): Apache-2.0, `release` profile in the root POM, `release.yml`
   publishes on a `vX.Y.Z` tag. Published: core, runtime, test, transport-inmemory, storage-postgres, starter (plus the
   test jars of core, runtime and the transport). Keep the release build green: `mvn -P release -Dgpg.skip -DskipTests
@@ -546,6 +564,13 @@
   stored and shown unredacted (G-019-06); the relay duplicates the runtime's scope handling (G-019-07); the Spring
   example has no outbox command (G-019-08). MDC stays in the starter (Principle I); never add metadata to outcome events
   without revisiting D6.
+
+- Sender-supplied command identity (021), see memory.md G-021-01 to G-021-06: a dropped repeat's payload is not
+  compared (G-021-01); an immediate keyed command is deduplicated only within one unit of work (G-021-02); a key is free
+  again after the retention sweep, there is no key table (G-021-03); a Kafka transport must carry the keyed identity
+  (G-021-04); a racing sender waits on the first's uncommitted Postgres row (G-021-05); a step's keyed send after a
+  policy's is a repeat without saga scope (G-021-06). Keyed ids keep one value with or without saga scope; never put a
+  delivery-specific value (a timestamp, a random id) in a key.
 
 - Spring context tests (020), see memory.md G-020-01 to G-020-12: synchronous delivery hides relay timing (G-020-01);
   the application's doubles are not rolled back (G-020-02); the runtime's test-jar doubles still duplicate the fixture's

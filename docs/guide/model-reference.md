@@ -163,8 +163,9 @@ Other types a model uses:
   - an `@Aggregate` **constructor or static factory**: creates a new aggregate;
   - a **service** class (with the starter: a Spring bean, `@Component`/`@Service`).
 - **Never** on a `@Saga` (R10).
-- **Extra parameters**: one optional `CommandId` (the command's stable identity; pass `commandId.value()` to outside
-  systems as the idempotency key), and, with the starter, any bean the context can inject (`@Qualifier` honoured).
+- **Extra parameters**: one optional `CommandId` (the command's stable identity, also for a command sent with an
+  idempotency key, see [Commands from policies](policies.md); pass `commandId.value()` to outside systems as the
+  idempotency key), and, with the starter, any bean the context can inject (`@Qualifier` honoured).
 - **Attributes**: none. A handler records the resulting events with `DomainEvents.record(...)`.
 
 ## Aggregates and events

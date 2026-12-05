@@ -2,6 +2,25 @@
 
 All notable changes to Saga Forge. Versions follow the `vX.Y.Z` release tags.
 
+## 0.7.0 (unreleased)
+
+### Added
+
+- **Sender-supplied command identity** (`specs/021-sender-command-identity`). `CommandGateway.send(command,
+  IdempotencyKey)` and `schedule(command, at, IdempotencyKey)` give the command a key-derived `CommandId`
+  (`CommandId.keyed(type, key)`, the same whoever sends it and however often). An outbox or scheduled command with the
+  same type and key is stored and handled once while its message is retained: a repeat stores nothing, returns
+  normally, logs `saga.command.duplicate` and counts `saga_forge.command.duplicates`. A policy that an at-least-once
+  listener runs again no longer stores a second command, and its handler keeps one idempotency path
+  (`commandId.value()`). See the new guide page "Commands from policies".
+- `CommandGateway.reschedule(ScheduledCommandId, Instant)` moves a waiting scheduled command (keyed or not);
+  `ScheduledCommandId.of(type, key)` computes a keyed command's handle for `reschedule` and `cancel`.
+- SPI defaults: `Outbox.reschedule`, `MessageStore.appendIfAbsent` and `MessageStore.reschedule`, implemented by the
+  in-memory transport, `PostgresMessageStore` (no schema change: the primary key deduplicates) and, for keyed sends,
+  the Spring Modulith interop store (which still refuses due times, so no reschedule). The test fixture and the Spring
+  context test mode keep a key used until `reset()`.
+- Telemetry: span attribute `saga_forge.command.keyed`.
+
 ## 0.6.1
 
 ### Changed

@@ -69,6 +69,12 @@ public final class TransportInstrumentation {
   static final AttributeKey<String> CLASSIFICATION = AttributeKey.stringKey("classification");
   static final String COMMAND_FAILURES = "saga_forge.command.failures";
 
+  /** Keyed commands not stored because their id was already stored (021). */
+  static final String COMMAND_DUPLICATES = "saga_forge.command.duplicates";
+
+  static final AttributeKey<String> COMMAND_TYPE =
+      AttributeKey.stringKey("saga_forge.command.type");
+
   /** 1 while this relay leads its message store, else 0 (013). */
   static final String RELAY_ACTIVE = "saga_forge.relay.active";
 
@@ -100,6 +106,7 @@ public final class TransportInstrumentation {
   private final DoubleHistogram deliveryDuration;
   private final LongCounter commandFailures;
   private final LongCounter leadershipChanges;
+  private final LongCounter commandDuplicates;
   private final Set<String> failedKinds = ConcurrentHashMap.newKeySet();
 
   /**
@@ -127,6 +134,7 @@ public final class TransportInstrumentation {
     this.deliveryDuration = meter.histogramBuilder(DELIVERY + ".duration").setUnit("s").build();
     this.commandFailures = meter.counterBuilder(COMMAND_FAILURES).setUnit("{command}").build();
     this.leadershipChanges = meter.counterBuilder(LEADERSHIP_CHANGES).setUnit("{change}").build();
+    this.commandDuplicates = meter.counterBuilder(COMMAND_DUPLICATES).setUnit("{command}").build();
   }
 
   /** A change of this relay's leadership ({@code specs/013-active-standby-relay} R9). */
@@ -276,6 +284,20 @@ public final class TransportInstrumentation {
     } catch (RuntimeException failure) {
       failed("gauges", failure);
       return () -> {};
+    }
+  }
+
+  /**
+   * Counts one keyed command that was not stored because a message with its id is retained ({@code
+   * specs/021-sender-command-identity} contracts/gateway-and-identity.md "Observability").
+   *
+   * @param commandType the command's class name
+   */
+  public void commandDuplicate(String commandType) {
+    try {
+      commandDuplicates.add(1, Attributes.of(COMMAND_TYPE, commandType));
+    } catch (RuntimeException failure) {
+      failed(COMMAND_DUPLICATES, failure);
     }
   }
 

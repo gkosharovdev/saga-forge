@@ -160,4 +160,23 @@ public interface Outbox {
     throw new UnsupportedOperationException(
         getClass().getName() + " cannot cancel scheduled messages");
   }
+
+  /**
+   * Moves a stored scheduled message's due time, in the current unit of work's transaction ({@link
+   * TransactionBoundary#current()}), by the rule of {@link
+   * io.github.gkosharovdev.sagaforge.core.spi.store.MessageStore#reschedule}: only a pending,
+   * unleased message with a due time and no attempt yet moves. Called by the runtime for {@code
+   * CommandGateway.reschedule} ({@code specs/021-sender-command-identity}).
+   *
+   * <p>This default throws {@link UnsupportedOperationException}.
+   *
+   * @param messageId the scheduled message's id
+   * @param notBefore the new due time
+   * @return whether the message was moved
+   * @throws IllegalStateException if no transaction is active
+   */
+  default boolean reschedule(String messageId, java.time.Instant notBefore) {
+    throw new UnsupportedOperationException(
+        getClass().getName() + " cannot reschedule scheduled messages");
+  }
 }

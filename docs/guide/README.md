@@ -14,6 +14,7 @@ snippet, so you can open it for the imports and the surrounding class.
 | [Validation rules](validation-rules.md) | turn a startup error into a fix |
 | [Recipes](recipes.md) | copy a working pattern: multi-aggregate unit of work, compensation, retry and idempotency, outbox commands, a modular monolith |
 | [Deadlines](deadlines.md) | give a wait a time limit with `@StartDeadline`/`@DeadlineExpired`, or schedule a command for later |
+| [Commands from policies](policies.md) | send or schedule a command from an at-least-once listener so a rerun stores nothing new |
 | [Vocabularies](vocabularies.md) | drive sagas from a domain marked only with jMolecules, or hand aggregate-held events to sagas |
 | [Testing](testing.md) | test a saga with `SagaFixture`, in memory |
 | [Spring context tests](spring-context-tests.md) | test the whole Spring application without a database |

@@ -85,6 +85,31 @@ public final class SchedulingOutbox implements Outbox {
     return cancellable;
   }
 
+  /**
+   * Moves a waiting message's due time when the transaction commits ({@code
+   * specs/021-sender-command-identity}); a leased, cancelled, delivered or unknown one is not
+   * moved.
+   */
+  @Override
+  public synchronized boolean reschedule(String messageId, Instant notBefore) {
+    Scope scope = scope();
+    if (states.get(messageId) != State.WAITING) {
+      return false;
+    }
+    scope.onCommit(() -> move(messageId, notBefore));
+    return true;
+  }
+
+  private synchronized void move(String messageId, Instant notBefore) {
+    ScheduledMessage message = scheduled.get(messageId);
+    if (message != null && states.get(messageId) == State.WAITING) {
+      scheduled.put(
+          messageId,
+          new ScheduledMessage(
+              messageId, message.kind(), message.payload(), message.commandId(), notBefore));
+    }
+  }
+
   /** The committed batches, in commit order. */
   public synchronized List<OutgoingMessages> committed() {
     return List.copyOf(committed);

@@ -27,6 +27,15 @@ Further constraints of the model:
   thread's is captured instead (G-019-04); metadata is stored and shown in the `sagas` endpoint unredacted, so keep
   secrets and personal data out of it (G-019-06).
 
+- **Keyed commands** (see [Commands from policies](policies.md)): a key is used only while its message is retained;
+  after the retention sweep removed it, the same key stores a new command (G-021-03). A repeat is dropped without
+  comparing payloads, so a rerun with a different command under the same key keeps the first (G-021-01). An
+  immediate keyed command is deduplicated only within one unit of work; across units of work its handler deduplicates
+  on `commandId.value()` (G-021-02). On Postgres, a second sender with the same key waits for the first sender's
+  transaction to end (G-021-05). If a policy stores a keyed command first and a saga step later sends the same type
+  and key, the step's send is a repeat, so the stored command carries no saga and its failure does not compensate
+  that saga (G-021-06).
+
 - **jMolecules domains** (see [Vocabularies](vocabularies.md)): an outbox command still needs Saga Forge's
   `@Command(delivery = OUTBOX)` beside jMolecules' `@Command` (G-016-01); a fixture test sees no Spring-published
   events, so a Spring Data aggregate's `@DomainEvents` need an event source registered in the test (G-016-02); a

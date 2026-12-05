@@ -233,6 +233,18 @@ class EngineCommandGatewayTest {
       return false;
     }
 
+    private final java.util.Set<String> claimed = new java.util.HashSet<>();
+
+    @Override
+    public boolean claimKeyed(String value) {
+      return claimed.add(value);
+    }
+
+    @Override
+    public boolean rescheduleScheduled(String messageId, java.time.Instant notBefore) {
+      return false;
+    }
+
     @Override
     public void record(Object domainEvent) {
       recorded.add(domainEvent);

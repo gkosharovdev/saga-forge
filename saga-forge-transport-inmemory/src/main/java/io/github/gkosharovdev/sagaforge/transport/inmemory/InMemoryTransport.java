@@ -251,6 +251,11 @@ public final class InMemoryTransport {
     public java.util.Set<String> cancel(java.util.Collection<String> messageIds) {
       return relay.cancel(messageIds);
     }
+
+    @Override
+    public boolean reschedule(String messageId, java.time.Instant notBefore) {
+      return relay.reschedule(messageId, notBefore);
+    }
   }
 
   /** Assembles an {@link InMemoryTransport}. */

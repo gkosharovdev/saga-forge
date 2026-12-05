@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
+import io.github.gkosharovdev.sagaforge.core.command.IdempotencyKey;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
 import io.github.gkosharovdev.sagaforge.core.spi.TransactionBoundary;
@@ -25,10 +26,13 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -779,5 +783,308 @@ public abstract class MessageStoreContract {
     } finally {
       pool.shutdownNow();
     }
+  }
+
+  // --- 021: appendIfAbsent and reschedule (contracts/message-store-append-if-absent.md) ---
+
+  protected static NewMessage keyedCommand(String key) {
+    return keyedCommand(key, null);
+  }
+
+  protected static NewMessage keyedCommand(String key, Instant notBefore) {
+    CommandId commandId = CommandId.keyed(Paid.class, IdempotencyKey.of(key));
+    return new NewMessage(
+        commandId.value(),
+        MessageKind.COMMAND,
+        Paid.class.getName(),
+        new Paid("o-" + key, 3),
+        commandId,
+        null,
+        null,
+        null,
+        T0,
+        Map.of(),
+        notBefore);
+  }
+
+  private static String idOf(String key) {
+    return CommandId.keyed(Paid.class, IdempotencyKey.of(key)).value();
+  }
+
+  protected Set<String> appendIfAbsentCommitted(NewMessage... entries) {
+    AtomicReference<Set<String>> skipped = new AtomicReference<>();
+    inTransaction(tx -> skipped.set(log().appendIfAbsent(tx, List.of(entries))));
+    return skipped.get();
+  }
+
+  private boolean rescheduleCommitted(String messageId, Instant notBefore, Instant at) {
+    AtomicReference<Boolean> moved = new AtomicReference<>();
+    inTransaction(tx -> moved.set(log().reschedule(tx, messageId, notBefore, at)));
+    return moved.get();
+  }
+
+  private List<StoredMessage> stored(String messageId) {
+    return log().query(MessageQuery.builder().includePayload(true).build()).stream()
+        .filter(message -> message.messageId().equals(messageId))
+        .toList();
+  }
+
+  @Test
+  @DisplayName("021 A1: appendIfAbsent of a new id stores it as append would")
+  void appendIfAbsentNew() {
+    assertThat(appendIfAbsentCommitted(keyedCommand("k"))).isEmpty();
+
+    LeasedMessages leased = lease("c", T0, 10);
+    assertThat(leased.readable())
+        .singleElement()
+        .satisfies(
+            message -> {
+              assertThat(message.messageId()).isEqualTo(idOf("k"));
+              assertThat(message.kind()).isEqualTo(MessageKind.COMMAND);
+              assertThat(message.payload()).isEqualTo(new Paid("o-k", 3));
+              assertThat(message.commandId())
+                  .isEqualTo(CommandId.keyed(Paid.class, IdempotencyKey.of("k")));
+              assertThat(message.commandId().keyed()).isTrue();
+            });
+  }
+
+  @Test
+  @DisplayName("021 A2: the same id again, still unconsumed, is skipped and the first stays")
+  void appendIfAbsentUnconsumed() {
+    appendIfAbsentCommitted(keyedCommand("k"));
+    NewMessage again = keyedCommand("k");
+    NewMessage changed =
+        new NewMessage(
+            again.messageId(),
+            again.kind(),
+            again.payloadType(),
+            new Paid("other", 99),
+            again.commandId(),
+            null,
+            null,
+            null,
+            T0);
+
+    assertThat(appendIfAbsentCommitted(changed)).containsExactly(idOf("k"));
+    assertThat(stored(idOf("k")))
+        .singleElement()
+        .extracting(StoredMessage::payload)
+        .isEqualTo(new Paid("o-k", 3));
+  }
+
+  @Test
+  @DisplayName(
+      "021 A3: the same id, consumed, set aside or cancelled, is skipped; status unchanged")
+  void appendIfAbsentFinished() {
+    appendIfAbsentCommitted(keyedCommand("consumed"), keyedCommand("aside"));
+    appendIfAbsentCommitted(keyedCommand("cancelled", T0.plusSeconds(60)));
+    lease("c", T0, 10);
+    log().markConsumed("c", idOf("consumed"), T0);
+    log().setAside("c", idOf("aside"), new DeliveryFailure("x.Y", "boom", T0), "MAX_ATTEMPTS");
+    cancelCommitted(T0, idOf("cancelled"));
+
+    assertThat(
+            appendIfAbsentCommitted(
+                keyedCommand("consumed"), keyedCommand("aside"), keyedCommand("cancelled")))
+        .containsExactlyInAnyOrder(idOf("consumed"), idOf("aside"), idOf("cancelled"));
+    assertThat(stored(idOf("consumed")))
+        .extracting(StoredMessage::status)
+        .containsExactly(MessageStatus.CONSUMED);
+    assertThat(stored(idOf("aside")))
+        .extracting(StoredMessage::status)
+        .containsExactly(MessageStatus.SET_ASIDE);
+    assertThat(stored(idOf("cancelled")))
+        .extracting(StoredMessage::status)
+        .containsExactly(MessageStatus.CANCELLED);
+  }
+
+  @Test
+  @DisplayName("021 A4: after purgeConsumed removed it, the id is stored again")
+  void appendIfAbsentAfterPurge() {
+    appendIfAbsentCommitted(keyedCommand("k"));
+    lease("c", T0, 10);
+    log().markConsumed("c", idOf("k"), T0);
+    assertThat(log().purgeConsumed(T0.plusSeconds(1), 100)).isEqualTo(1);
+
+    assertThat(appendIfAbsentCommitted(keyedCommand("k"))).isEmpty();
+    assertThat(stored(idOf("k")))
+        .extracting(StoredMessage::status)
+        .containsExactly(MessageStatus.UNCONSUMED);
+  }
+
+  @Test
+  @DisplayName("021 A5: two entries with the same id in one call store one")
+  void appendIfAbsentTwiceInOneCall() {
+    assertThat(appendIfAbsentCommitted(keyedCommand("k"), keyedCommand("k")))
+        .containsExactly(idOf("k"));
+    assertThat(stored(idOf("k"))).hasSize(1);
+  }
+
+  @Test
+  @DisplayName("021 A6: two concurrent transactions append the same id: one row, no exception")
+  void appendIfAbsentConcurrent() throws Exception {
+    assertThat(concurrentAppendIfAbsent(true)).isEqualTo(Set.of(idOf("k")));
+    assertThat(stored(idOf("k"))).hasSize(1);
+  }
+
+  @Test
+  @DisplayName(
+      "021 A7: if the first of two concurrent transactions rolls back, the second stores it")
+  void appendIfAbsentConcurrentRollback() throws Exception {
+    assertThat(concurrentAppendIfAbsent(false)).isEmpty();
+    assertThat(stored(idOf("k"))).hasSize(1);
+  }
+
+  /**
+   * The first transaction appends and waits; the second appends the same id while the first is
+   * still open (a database blocks it on the row), then the first commits or rolls back.
+   *
+   * @return what the second transaction's call skipped
+   */
+  private Set<String> concurrentAppendIfAbsent(boolean firstCommits) throws Exception {
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      CountDownLatch firstAppended = new CountDownLatch(1);
+      CountDownLatch finishFirst = new CountDownLatch(1);
+      Future<Set<String>> first =
+          pool.submit(
+              () -> {
+                LocalTransaction tx = transactions().begin();
+                Set<String> skipped = log().appendIfAbsent(tx, List.of(keyedCommand("k")));
+                firstAppended.countDown();
+                finishFirst.await();
+                if (firstCommits) {
+                  tx.commit();
+                } else {
+                  tx.rollback();
+                }
+                return skipped;
+              });
+      assertThat(firstAppended.await(10, TimeUnit.SECONDS)).isTrue();
+      Future<Set<String>> second =
+          pool.submit(
+              () -> {
+                LocalTransaction tx = transactions().begin();
+                try {
+                  Set<String> skipped = log().appendIfAbsent(tx, List.of(keyedCommand("k")));
+                  tx.commit();
+                  return skipped;
+                } catch (RuntimeException e) {
+                  tx.rollback();
+                  throw e;
+                }
+              });
+      Thread.sleep(200);
+      finishFirst.countDown();
+
+      assertThat(first.get(10, TimeUnit.SECONDS)).isEmpty();
+      return second.get(10, TimeUnit.SECONDS);
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  @DisplayName("021 A8: appendIfAbsent then rollback stores nothing and leaves the id free")
+  void appendIfAbsentRollback() {
+    LocalTransaction tx = transactions().begin();
+    assertThat(log().appendIfAbsent(tx, List.of(keyedCommand("k")))).isEmpty();
+    tx.rollback();
+
+    assertThat(stored(idOf("k"))).isEmpty();
+    assertThat(appendIfAbsentCommitted(keyedCommand("k"))).isEmpty();
+  }
+
+  @Test
+  @DisplayName("021 A9: append of an id stored by appendIfAbsent still throws")
+  void appendAfterAppendIfAbsent() {
+    appendIfAbsentCommitted(keyedCommand("k"));
+
+    assertThatThrownBy(() -> appendCommitted(keyedCommand("k")))
+        .isInstanceOf(DuplicateMessageException.class);
+  }
+
+  @Test
+  @DisplayName("021 R1: reschedule of a pending scheduled message moves its due time")
+  void reschedulePending() {
+    Instant first = T0.plus(Duration.ofHours(1));
+    Instant moved = T0.plus(Duration.ofHours(2));
+    appendIfAbsentCommitted(keyedCommand("k", first));
+
+    assertThat(rescheduleCommitted(idOf("k"), moved, T0)).isTrue();
+
+    assertThat(leaseIds("c", first)).isEmpty();
+    assertThat(leaseIds("c", moved.minusMillis(1))).isEmpty();
+    assertThat(leaseIds("c", moved)).containsExactly(idOf("k"));
+  }
+
+  @Test
+  @DisplayName("021 R2: reschedule to a past time makes it due at once")
+  void rescheduleToThePast() {
+    appendIfAbsentCommitted(keyedCommand("k", T0.plus(Duration.ofHours(1))));
+
+    assertThat(rescheduleCommitted(idOf("k"), T0.minusSeconds(60), T0)).isTrue();
+
+    assertThat(leaseIds("c", T0)).containsExactly(idOf("k"));
+  }
+
+  @Test
+  @DisplayName(
+      "021 R3: reschedule of a leased, consumed, set-aside, cancelled or unknown id: false")
+  void rescheduleOthers() {
+    appendCommitted(
+        scheduled("leased", T0),
+        scheduled("consumed", T0),
+        scheduled("aside", T0),
+        scheduled("cancelled", T0.plusSeconds(60)));
+    lease("c", T0, 100);
+    log().markConsumed("c", "consumed", T0);
+    log().setAside("c", "aside", new DeliveryFailure("x.Y", "boom", T0), "MAX_ATTEMPTS");
+    cancelCommitted(T0, "cancelled");
+    Instant later = T0.plus(Duration.ofHours(1));
+
+    for (String id : List.of("leased", "consumed", "aside", "cancelled", "unknown")) {
+      assertThat(rescheduleCommitted(id, later, T0)).as(id).isFalse();
+    }
+    assertThat(stored("leased"))
+        .singleElement()
+        .satisfies(message -> assertThat(message.nextAttemptAt()).isEqualTo(T0));
+  }
+
+  @Test
+  @DisplayName("021 R4: reschedule of a pending message with no due time: false")
+  void rescheduleUnscheduled() {
+    appendIfAbsentCommitted(keyedCommand("k"));
+
+    assertThat(rescheduleCommitted(idOf("k"), T0.plus(Duration.ofHours(1)), T0)).isFalse();
+    assertThat(leaseIds("c", T0)).containsExactly(idOf("k"));
+  }
+
+  @Test
+  @DisplayName("021 R5: reschedule of a pending message that failed an attempt: false")
+  void rescheduleAfterAttempt() {
+    appendIfAbsentCommitted(keyedCommand("k", T0));
+    lease("c", T0, 10);
+    Instant retryAt = T0.plusSeconds(30);
+    log().recordFailure("c", idOf("k"), new DeliveryFailure("x.Y", "boom", T0), retryAt);
+
+    assertThat(rescheduleCommitted(idOf("k"), T0.plus(Duration.ofHours(1)), T0.plusSeconds(1)))
+        .isFalse();
+    assertThat(stored(idOf("k")))
+        .singleElement()
+        .satisfies(message -> assertThat(message.nextAttemptAt()).isEqualTo(retryAt));
+  }
+
+  @Test
+  @DisplayName("021 R6: reschedule then rollback leaves the due time unchanged")
+  void rescheduleRollback() {
+    Instant first = T0.plus(Duration.ofHours(1));
+    appendIfAbsentCommitted(keyedCommand("k", first));
+
+    LocalTransaction tx = transactions().begin();
+    assertThat(log().reschedule(tx, idOf("k"), T0.plus(Duration.ofHours(5)), T0)).isTrue();
+    tx.rollback();
+
+    assertThat(leaseIds("c", first)).containsExactly(idOf("k"));
   }
 }

@@ -90,4 +90,10 @@ public final class ApplicationEventPublishingOutbox implements Outbox {
   public java.util.Set<String> cancel(java.util.Collection<String> messageIds) {
     return delegate.cancel(messageIds);
   }
+
+  /** Forwards to the delegate ({@code specs/021-sender-command-identity}). */
+  @Override
+  public boolean reschedule(String messageId, java.time.Instant at) {
+    return delegate.reschedule(messageId, at);
+  }
 }

@@ -165,4 +165,44 @@ public interface MessageStore {
     throw new UnsupportedOperationException(
         getClass().getName() + " does not support cancelling messages");
   }
+
+  /**
+   * Appends, in {@code tx}, each entry whose {@code messageId} no message in the store has, in any
+   * status, and returns the ids it did not append ({@code specs/021-sender-command-identity}). An
+   * appended entry is stored exactly as {@link #append} stores it. Of two entries with the same id
+   * in one call, the first is appended and the second skipped. Atomic against concurrent calls: of
+   * two transactions appending the same id, exactly one has it stored once both commit, and neither
+   * throws for it. A message removed by {@link #purgeConsumed} no longer counts. {@link #append} is
+   * unchanged: it still throws for a duplicate id.
+   *
+   * <p>This default throws {@link UnsupportedOperationException}.
+   *
+   * @param tx the transaction to write in
+   * @param entries the messages to append, in position order
+   * @return the ids of the entries that were not appended; empty if all were
+   */
+  default Set<String> appendIfAbsent(LocalTransaction tx, List<NewMessage> entries) {
+    throw new UnsupportedOperationException(
+        getClass().getName() + " does not support appending messages if absent");
+  }
+
+  /**
+   * Moves the due time of {@code messageId} to {@code notBefore}, in {@code tx}, if at {@code at}
+   * the message is {@link MessageStatus#UNCONSUMED}, not held by an unexpired lease, has a {@link
+   * NewMessage#notBefore()} and has had no attempt ({@code specs/021-sender-command-identity}). Its
+   * {@code notBefore} and {@code nextAttemptAt} both become {@code notBefore}. Otherwise nothing
+   * changes. If {@code tx} rolls back, nothing changes.
+   *
+   * <p>This default throws {@link UnsupportedOperationException}.
+   *
+   * @param tx the transaction to write in
+   * @param messageId the message to move
+   * @param notBefore the new due time; a time in the past makes it due at once
+   * @param at the current time, which leases are judged against
+   * @return whether the message was moved
+   */
+  default boolean reschedule(LocalTransaction tx, String messageId, Instant notBefore, Instant at) {
+    throw new UnsupportedOperationException(
+        getClass().getName() + " does not support rescheduling messages");
+  }
 }
