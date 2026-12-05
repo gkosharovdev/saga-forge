@@ -11,7 +11,7 @@ polling, no database and no container.
 <dependency>
     <groupId>io.github.gkosharovdev</groupId>
     <artifactId>saga-forge-spring-boot-test</artifactId>
-    <version>0.6.1</version> <!-- first shipped in the release after 0.5.0 -->
+    <version>0.7.0</version> <!-- first shipped in the release after 0.5.0 -->
     <scope>test</scope>
 </dependency>
 ```
