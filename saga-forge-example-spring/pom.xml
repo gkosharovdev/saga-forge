@@ -17,7 +17,7 @@
     <!-- Versions pinned to the Spring Boot 4.1.2 line without importing its BOM (G-DEP-01), as in the starter. -->
     <properties>
         <spring-boot.version>4.1.2</spring-boot.version>
-        <spring-framework.version>7.0.10</spring-framework.version>
+        <spring-framework.version>7.1.0</spring-framework.version>
         <spring-data.version>2026.0.2</spring-data.version>
         <testcontainers.version>2.0.5</testcontainers.version>
         <micrometer-tracing.version>1.7.2</micrometer-tracing.version>
