@@ -66,7 +66,9 @@ These settle the open questions in the request; each is reflected in the require
   a purpose. The same key for the same type from two different senders gives one identity, by intent: they mean the
   same command.
 - **D2: A key is refused while its message is retained.** A keyed command whose identity matches a stored message, in
-  any status (pending, being delivered, consumed, set aside or cancelled), is not stored again. Once the retention
+  any status but cancelled (pending, being delivered, consumed or set aside), is not stored again. A cancelled message
+  was never handled, so a keyed command with its identity replaces it and is stored as a new one (revised 2026-12-06,
+  booking-service SF-26, memory.md G-ADOPT-19: a withdrawn deadline set again for the same key was lost silently). Once the retention
   sweep has removed the message, the key is free. The guarantee is therefore "at most once while the message is
   retained", and applications that may resend a key after the retention window must choose a longer window or check
   the business state themselves. There is no separate key table and no second retention setting.
@@ -164,7 +166,7 @@ once at the new time; schedule another and cancel it by key, and check that it n
 2. **Given** that pending scheduled command, **When** the application reschedules the key to 2027-01-05, **Then** the
    command does not run on 2027-01-03 and runs once on 2027-01-05.
 3. **Given** a pending keyed scheduled command, **When** the application cancels it by key, **Then** it never runs, and
-   a later `schedule` with the same key within retention stores nothing (the key was used).
+   a later `schedule` with the same key stores it again and it runs once (D2 as revised for SF-26).
 4. **Given** a keyed scheduled command that already ran, **When** the application reschedules or cancels its key,
    **Then** the call answers `false` and nothing changes.
 
@@ -233,7 +235,8 @@ commands, and check one recorded command and one scheduled command each.
 - **FR-005**: `CommandGateway` MUST offer a keyed schedule: the scheduled message's id and the handler's `CommandId` come
   from the key, and the returned handle is the same for every call with that type and key.
 - **FR-006**: A keyed outbox send or keyed schedule whose identity matches a message the store still holds, in any
-  status, MUST store nothing new and MUST NOT fail the sender (D2, D3). For `schedule` it returns the existing handle.
+  status but cancelled, MUST store nothing new and MUST NOT fail the sender (D2, D3); one matching a cancelled
+  message MUST replace it. For `schedule` it returns the existing handle.
 - **FR-007**: Two concurrent senders with the same type and key MUST end with exactly one stored message and neither
   failing.
 - **FR-008**: A dropped duplicate MUST be logged as a diagnostic (with the command type, the identity and whether the

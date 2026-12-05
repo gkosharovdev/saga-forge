@@ -132,13 +132,35 @@ public class PostgresMessageStore implements MessageStore {
     if (externalRef == null || externalRef.isBlank()) {
       throw new IllegalArgumentException("externalRef must not be blank");
     }
-    return insertIfAbsent(tx, List.of(entry), externalRef, false).isEmpty();
+    return insertIfAbsent(tx, List.of(entry), externalRef, false, SKIP_EXISTING).isEmpty();
   }
 
   @Override
   public Set<String> appendIfAbsent(LocalTransaction tx, List<NewMessage> entries) {
-    return insertIfAbsent(tx, entries, null, true);
+    return insertIfAbsent(tx, entries, null, true, REVIVE_CANCELLED);
   }
+
+  private static final String SKIP_EXISTING = " ON CONFLICT (message_id) DO NOTHING";
+
+  /**
+   * A cancelled message was never handled, so its id is stored again as a new append: a fresh
+   * position, the new entry's values and no delivery state ({@code
+   * specs/021-sender-command-identity} D2 as revised for booking-service SF-26). A message in any
+   * other status is kept, and a racing second revival sees the first's {@code UNCONSUMED} row and
+   * skips.
+   */
+  private static final String REVIVE_CANCELLED =
+      " ON CONFLICT (message_id) DO UPDATE SET"
+          + " position = nextval(pg_get_serial_sequence('saga_message_store', 'position')),"
+          + " kind = EXCLUDED.kind, payload_type = EXCLUDED.payload_type, payload = EXCLUDED.payload,"
+          + " command_id = EXCLUDED.command_id, ordering_key = EXCLUDED.ordering_key,"
+          + " source_saga_type = EXCLUDED.source_saga_type, source_saga_id = EXCLUDED.source_saga_id,"
+          + " recorded_at = EXCLUDED.recorded_at, status = 'UNCONSUMED', attempts = 0,"
+          + " next_attempt_at = EXCLUDED.next_attempt_at, last_failure = NULL, leased_by = NULL,"
+          + " leased_until = NULL, consumed_at = NULL, set_aside_reason = NULL,"
+          + " external_ref = EXCLUDED.external_ref, trace_context = EXCLUDED.trace_context,"
+          + " not_before = EXCLUDED.not_before, metadata = EXCLUDED.metadata"
+          + " WHERE saga_message_store.status = 'CANCELLED'";
 
   private static final String INSERT_SQL =
       "INSERT INTO saga_message_store (message_id, kind, payload_type, payload, command_id, ordering_key,"
@@ -179,7 +201,11 @@ public class PostgresMessageStore implements MessageStore {
    * skipped one, which a batch rewritten by the driver ({@code reWriteBatchedInserts}) cannot.
    */
   private Set<String> insertIfAbsent(
-      LocalTransaction tx, List<NewMessage> entries, String externalRef, boolean withPayload) {
+      LocalTransaction tx,
+      List<NewMessage> entries,
+      String externalRef,
+      boolean withPayload,
+      String onConflict) {
     if (tx == null) {
       throw new IllegalArgumentException("tx must not be null");
     }
@@ -189,8 +215,7 @@ public class PostgresMessageStore implements MessageStore {
     Connection connection = connectionOf(tx);
     Set<String> skipped = new java.util.LinkedHashSet<>();
     try (PreparedStatement statement =
-        connection.prepareStatement(
-            INSERT_SQL + " ON CONFLICT (message_id) DO NOTHING RETURNING message_id")) {
+        connection.prepareStatement(INSERT_SQL + onConflict + " RETURNING message_id")) {
       for (NewMessage entry : entries) {
         bind(statement, entry, externalRef, withPayload);
         try (ResultSet inserted = statement.executeQuery()) {

@@ -873,27 +873,72 @@ public abstract class MessageStoreContract {
   }
 
   @Test
-  @DisplayName(
-      "021 A3: the same id, consumed, set aside or cancelled, is skipped; status unchanged")
+  @DisplayName("021 A3: the same id, consumed or set aside, is skipped; status unchanged")
   void appendIfAbsentFinished() {
     appendIfAbsentCommitted(keyedCommand("consumed"), keyedCommand("aside"));
-    appendIfAbsentCommitted(keyedCommand("cancelled", T0.plusSeconds(60)));
     lease("c", T0, 10);
     log().markConsumed("c", idOf("consumed"), T0);
     log().setAside("c", idOf("aside"), new DeliveryFailure("x.Y", "boom", T0), "MAX_ATTEMPTS");
-    cancelCommitted(T0, idOf("cancelled"));
 
-    assertThat(
-            appendIfAbsentCommitted(
-                keyedCommand("consumed"), keyedCommand("aside"), keyedCommand("cancelled")))
-        .containsExactlyInAnyOrder(idOf("consumed"), idOf("aside"), idOf("cancelled"));
+    assertThat(appendIfAbsentCommitted(keyedCommand("consumed"), keyedCommand("aside")))
+        .containsExactlyInAnyOrder(idOf("consumed"), idOf("aside"));
     assertThat(stored(idOf("consumed")))
         .extracting(StoredMessage::status)
         .containsExactly(MessageStatus.CONSUMED);
     assertThat(stored(idOf("aside")))
         .extracting(StoredMessage::status)
         .containsExactly(MessageStatus.SET_ASIDE);
-    assertThat(stored(idOf("cancelled")))
+  }
+
+  @Test
+  @DisplayName(
+      "SF-26: the id of a cancelled message is stored again with the new values, after later"
+          + " messages, and is leasable when due")
+  void appendIfAbsentRevivesCancelled() {
+    appendIfAbsentCommitted(keyedCommand("k", T0.plusSeconds(60)));
+    cancelCommitted(T0, idOf("k"));
+    appendCommitted(scheduled("later", T0.plusSeconds(10)));
+    NewMessage again = keyedCommand("k", T0.plusSeconds(30));
+    NewMessage changed =
+        new NewMessage(
+            again.messageId(),
+            again.kind(),
+            again.payloadType(),
+            new Paid("other", 99),
+            again.commandId(),
+            null,
+            null,
+            null,
+            T0.plusSeconds(5),
+            Map.of(),
+            T0.plusSeconds(30));
+
+    assertThat(appendIfAbsentCommitted(changed)).isEmpty();
+
+    assertThat(stored(idOf("k")))
+        .singleElement()
+        .satisfies(
+            message -> {
+              assertThat(message.status()).isEqualTo(MessageStatus.UNCONSUMED);
+              assertThat(message.payload()).isEqualTo(new Paid("other", 99));
+              assertThat(message.consumedAt()).isNull();
+              assertThat(message.attempts()).isZero();
+            });
+    assertThat(leaseIds("c", T0.plusSeconds(20))).containsExactly("later");
+    assertThat(leaseIds("c", T0.plusSeconds(40))).containsExactly(idOf("k"));
+  }
+
+  @Test
+  @DisplayName("SF-26: a revival that rolls back leaves the message cancelled")
+  void appendIfAbsentRevivalRollback() {
+    appendIfAbsentCommitted(keyedCommand("k", T0.plusSeconds(60)));
+    cancelCommitted(T0, idOf("k"));
+
+    LocalTransaction tx = transactions().begin();
+    assertThat(log().appendIfAbsent(tx, List.of(keyedCommand("k")))).isEmpty();
+    tx.rollback();
+
+    assertThat(stored(idOf("k")))
         .extracting(StoredMessage::status)
         .containsExactly(MessageStatus.CANCELLED);
   }

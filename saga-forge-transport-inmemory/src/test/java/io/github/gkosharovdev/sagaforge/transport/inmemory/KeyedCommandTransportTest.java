@@ -265,13 +265,17 @@ class KeyedCommandTransportTest {
   }
 
   @Test
-  @DisplayName("US3 (3): cancelled by key it never runs, and a later keyed schedule stores nothing")
+  @DisplayName(
+      "US3 (3), SF-26: cancelled by key it never runs; a later keyed schedule of the same key"
+          + " stores it again and it runs once")
   void cancelByKey() throws InterruptedException {
     Instant soon = Instant.now().plusMillis(200);
     runtime.commandGateway().schedule(new ChargeCard("i-1"), soon, KEY);
 
     assertThat(runtime.commandGateway().cancel(ScheduledCommandId.of(ChargeCard.class, KEY)))
         .isTrue();
+    ScheduledCommandId again = runtime.commandGateway().schedule(new ChargeCard("i-1"), soon, KEY);
+    assertThat(again).isEqualTo(ScheduledCommandId.of(ChargeCard.class, KEY));
     runtime.commandGateway().schedule(new ChargeCard("i-1"), soon, KEY);
     start();
     Thread.sleep(500);
@@ -279,8 +283,8 @@ class KeyedCommandTransportTest {
     assertThat(charges())
         .singleElement()
         .extracting(StoredMessage::status)
-        .isEqualTo(MessageStatus.CANCELLED);
-    assertThat(cards.charges()).isEmpty();
+        .isEqualTo(MessageStatus.CONSUMED);
+    assertThat(cards.charges()).hasSize(1);
   }
 
   @Test

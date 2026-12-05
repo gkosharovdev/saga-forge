@@ -142,9 +142,12 @@ public class OrderProcessingSaga {
   `schedule(command, at, key)`. An outbox command with the same type and key is stored once while its message is
   retained (7 days after handling by default); repeats log `saga.command.duplicate` and return normally, and the
   handler's `commandId.value()` is the same on every delivery. Move or withdraw it by key with
-  `reschedule(ScheduledCommandId.of(Type.class, key), at)` / `cancel(...)`. Don't add business-key deduplication to the
-  handler for such commands; an immediate (non-OUTBOX) keyed command still deduplicates in the handler on
-  `commandId.value()`.
+  `reschedule(ScheduledCommandId.of(Type.class, key), at)` / `cancel(...)`; a cancelled command frees its key, so a
+  later keyed `schedule` stores it again. The key is a deduplication window, not a
+  once-ever guarantee: a Modulith listener can rerun after any retention, so a handler whose effect must never repeat
+  keeps its own business check; otherwise add no deduplication of its own. An immediate (non-OUTBOX) keyed command
+  still deduplicates in the handler on `commandId.value()`. To test an `@Async` (`@ApplicationModuleListener`) policy,
+  call its target (`AopTestUtils.getUltimateTargetObject`) in a `TransactionTemplate`, not the bean.
 - With the starter, a saga that needs collaborators is a `@Scope("prototype")` bean; handler hosts are beans.
 - Run as many application instances as needed over one database: one elected relay delivers, the others stand by.
   Tune takeover with `saga-forge.transport.leadership.lease-duration` / `renew-interval` / `check-interval` (30 s / 10 s

@@ -1178,6 +1178,10 @@ Added 2026-12-02 from booking-service's 060 migration (G-ADOPT-14 to G-ADOPT-17)
 (G-ADOPT-14) and the health default (G-ADOPT-15), ahead of 021; 023 message operations (G-ADOPT-16) after 022 and before
 015b; outbox handlers' transaction documented now and probed in 022 (G-ADOPT-17), no new API.
 
+Added 2026-12-05 from booking-service's 0.7.0-SNAPSHOT migration (SF-25 to SF-27): G-ADOPT-19 (keyed schedule after
+cancel) before the 0.7.0 tag; G-ADOPT-18 (`SagaFailed` causes) in 0.7.0 or 0.7.1; G-ADOPT-20 (key parts on
+`CommandFailed`) in 0.8.0. Their Q3 confirms type lists suffice for classifiers (022 needs no predicate rule).
+
 Order revised 2026-11-27 (user) after booking-service's 0.5.0 assessment: 021 and 022 remove the workarounds that are
 awkward in client code; 015b follows. The assessment recommends migrating on 0.5.0 now.
 
@@ -1586,6 +1590,43 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
   opens no database transaction (`idle in transaction` 0), since pgjdbc sends `BEGIN` with the first statement;
   through a `LazyConnectionDataSourceProxy` it holds none. Documented in recipe 7. The status stays open for the
   deferred two-phase handler API.
+
+### G-ADOPT-18: `SagaFailed` for a step failure carries no cause chain
+- **Description**: 022 put `FailureCauses` on `CommandFailed`, `CompensationTrigger`, `OutcomeTrigger` and `SagaFailure`
+  (stored in `saga_instance.failure_causes` since V7), but the outcome event `SagaFailed` carries only `causeType`. For
+  `FailurePhase.STEP` it has no trigger, so a listener cannot read the chain or `decidingType()`.
+- **Origin**: booking-service SF-25 (P3), 0.7.0-SNAPSHOT migration report, 2026-12-05.
+- **Status**: accepted, target 0.7.0 if it lands before the tag, else 0.7.1. Add a `causes` component to `SagaFailed`
+  filled from the instance's `SagaFailure` (no schema change: the instance row already holds it); a stored outcome
+  payload without the field decodes as `FailureCauses.unknown(causeType)`. Keep the old constructor and `inStep`
+  overload.
+
+### G-ADOPT-19: A keyed schedule after a cancel of the same key stores nothing, silently
+- **Description**: 021 D2 keeps a key used while its message is retained in any status, CANCELLED included. So
+  `cancel(handle)` followed by `schedule(command, at, sameKey)` returns the old handle, stores nothing and logs only
+  `saga.command.duplicate` at INFO: a withdrawn deadline set again for the same due date is lost. A migration from an
+  application table that deleted the key on cancel changes behaviour silently.
+- **Origin**: booking-service SF-26 (P2), 2026-12-05. Not hit there (its keys contain a due date that only moves later).
+- **Status**: closed 2026-12-06 (0.7.0). Decision change to 021 D2 (spec, contracts A3b and F5 revised): a keyed append whose stored message is
+  CANCELLED revives that message (same id, new payload, due time, metadata and trace context, attempts 0, status
+  waiting) instead of being dropped. A cancelled message was never handled (cancel acts only on a waiting, unleased
+  message), so storing it again doubles no effect; a handler that ran a failed attempt before the cancel sees the same
+  `CommandId` again. The handle stays valid, so `reschedule`/`cancel` by handle keep working. Postgres: `ON CONFLICT
+  (message_id) DO UPDATE ... WHERE status = 'CANCELLED'`; the in-memory store and the fixture's `LoopBackTransport`
+  likewise; `ModulithMessageStore` has no CANCELLED messages (no scheduling). Unkeyed appends (deadlines) unchanged.
+  Rerunning a handled command within retention stays a repeat (D2): that is the purpose of the key. The runtime's
+  unit of work also releases its in-batch keyed claim on cancel, and a cancel of a keyed command in the batch also
+  cancels a stored one with the same id, so cancel then schedule in one unit of work stores the second. Tests:
+  `MessageStoreContract` (in-memory and Postgres), `KeyedCommandTransportTest.cancelByKey`, `KeyedCommandFixtureTest`.
+
+### G-ADOPT-20: `CommandFailed` can be correlated only by recomputing keyed ids
+- **Description**: `CommandFailed` carries the keyed `CommandId` but not the `IdempotencyKey`, and a name-based id cannot
+  be reversed. A listener finds its business case by recomputing `CommandId.keyed(type, key)` for every candidate. The
+  guide's failure-classification page recommends exactly that, which assumes the listener knows the id.
+- **Origin**: booking-service SF-27 (P3), 2026-12-05.
+- **Status**: accepted, target 0.8.0. Store the key parts with a keyed message (`PayloadCodec` today writes only
+  `"keyed": true`) and carry them on `CommandFailed` as an optional `IdempotencyKey`; document that key parts are stored
+  and shown, so they must not hold personal data (as G-019-06 for metadata). Kafka must carry them too (G-021-04).
 
 ## Saga outcome events (011)
 
@@ -2211,6 +2252,9 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
   `saga.command.duplicate` line). Comparing would need the stored payload decoded on the sending path.
 - **Origin**: `specs/021-sender-command-identity` research R6, 2026-12-05.
 - **Status**: accepted (documented in the guide's limitations).
+- **Note (2026-12-05, booking-service Q2)**: booking-service sends one type and key with two payloads on purpose (a
+  business rejection and a `CommandFailed` reaction; the first outcome stands). Keep "first wins, no error" (D3); a
+  payload comparison may at most add a WARN or a counter, never fail the sender.
 
 ### G-021-02: An immediate keyed command is deduplicated only within one unit of work
 - **Description**: an `IN_UNIT_OF_WORK` keyed command stores no message; a repeat in the same unit of work is skipped,
@@ -2224,6 +2268,9 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
   command.
 - **Origin**: `specs/021-sender-command-identity` D2, 2026-12-05.
 - **Status**: accepted (documented; lengthen the retention where reruns can come later).
+- **Note (2026-12-05, booking-service Q1)**: Spring Modulith republishes an incomplete publication without bound, so a
+  policy can rerun after any retention. No decision change: the default stays 7 days; the guide now calls a key a
+  deduplication window and tells handlers whose effect must not repeat to keep their own business check.
 
 ### G-021-04: The Kafka transport must carry the keyed identity
 - **Description**: when the Kafka transport is built, it must carry a keyed command's `CommandId` (value, scope and

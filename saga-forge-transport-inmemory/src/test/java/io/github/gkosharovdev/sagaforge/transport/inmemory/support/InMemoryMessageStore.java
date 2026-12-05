@@ -348,7 +348,7 @@ public final class InMemoryMessageStore implements MessageStore {
       for (NewMessage entry : entries) {
         String id = entry.messageId();
         awaitReservation(id, scope);
-        if (messages.containsKey(id) || reserved.containsKey(id)) {
+        if (reserved.containsKey(id) || keepsId(messages.get(id))) {
           skipped.add(id);
           continue;
         }
@@ -380,6 +380,11 @@ public final class InMemoryMessageStore implements MessageStore {
           });
     }
     return Set.copyOf(skipped);
+  }
+
+  /** A cancelled message was never handled: its id is free for a new append (SF-26). */
+  private static boolean keepsId(StoredMessage stored) {
+    return stored != null && stored.status() != MessageStatus.CANCELLED;
   }
 
   /**

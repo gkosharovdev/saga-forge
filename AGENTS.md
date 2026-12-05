@@ -602,7 +602,8 @@
   again after the retention sweep, there is no key table (G-021-03); a Kafka transport must carry the keyed identity
   (G-021-04); a racing sender waits on the first's uncommitted Postgres row (G-021-05); a step's keyed send after a
   policy's is a repeat without saga scope (G-021-06). Keyed ids keep one value with or without saga scope; never put a
-  delivery-specific value (a timestamp, a random id) in a key.
+  delivery-specific value (a timestamp, a random id) in a key. A cancelled keyed message frees its key: the next keyed
+  append replaces it (G-ADOPT-19, revised D2).
 
 - Spring context tests (020), see memory.md G-020-01 to G-020-12: synchronous delivery hides relay timing (G-020-01);
   the application's doubles are not rolled back (G-020-02); the runtime's test-jar doubles still duplicate the fixture's
