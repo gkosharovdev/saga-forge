@@ -435,12 +435,13 @@ manual **Publish**; set the repository variable `CENTRAL_AUTO_PUBLISH` to `true`
 automatically. A published version can never be changed or removed.
 
 **After the release** the workflow opens a pull request against master, `Start X.(Y+1).0-SNAPSHOT after vX.Y.Z` on
-branch `chore/next-snapshot-X.(Y+1).0`; it never pushes to master. The pull request sets the POMs to the next
-`-SNAPSHOT` and the Saga Forge version in the docs (dependency snippets and "Saga Forge N.N.N" mentions in the READMEs,
+branch `chore/post-release-X.Y.Z`; it never pushes to master. The pull request sets the POMs to the next
+`-SNAPSHOT` (unless master is already on a higher snapshot, as after a patch release; then the POMs stay and the
+pull request is titled `Point the docs at vX.Y.Z`) and the Saga Forge version in the docs (dependency snippets and "Saga Forge N.N.N" mentions in the READMEs,
 `docs/guide/` and `docs/agents/`, through `.github/scripts/set-docs-version.sh`) to the version just released, so the
 docs always name the latest published version, and regenerates `llms-full.txt`. Review the proposed next version before
-merging: it is the next minor by default; for a patch line, change it on the branch with
-`mvn versions:set -DnewVersion=X.Y.(Z+1)-SNAPSHOT -DgenerateBackupPoms=false -DprocessAllModules=true`. A tag with a
+merging: it is the next minor by default; to choose another, change it on the branch with
+`mvn versions:set -DnewVersion=X.Y.Z-SNAPSHOT -DgenerateBackupPoms=false -DprocessAllModules=true`. A tag with a
 qualifier (`v1.0.0-RC1`) gets no pull request. A push made with `GITHUB_TOKEN` starts no workflow, so the job starts
 CI on the branch itself (`gh workflow run ci.yml`); its result shows on the pull request. The job needs the repository
 setting "Allow GitHub Actions to create and approve pull requests" (Settings, Actions, General).
