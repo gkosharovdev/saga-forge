@@ -6,6 +6,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import io.github.gkosharovdev.sagaforge.core.command.CommandFailed;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageOperationResult;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageRejection;
+import io.github.gkosharovdev.sagaforge.core.operations.OperatorActionKind;
+import io.github.gkosharovdev.sagaforge.core.operations.OperatorRequest;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaCompensated;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaCompleted;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaFailed;
@@ -97,6 +101,14 @@ public abstract class TransportAcceptanceSuite {
      * @return whether the setup's outbox can schedule (017); Spring Modulith interop cannot
      */
     default boolean supportsScheduling() {
+      return true;
+    }
+
+    /**
+     * @return whether the setup's store takes operator writes ({@code
+     *     specs/023-message-operations}); Spring Modulith's registry does not
+     */
+    default boolean supportsMessageOperations() {
       return true;
     }
 
@@ -484,5 +496,94 @@ public abstract class TransportAcceptanceSuite {
     assertThat(message.attempts()).isEqualTo(1);
     assertThat(message.sourceSagaId()).isNotNull();
     assertThat(message.orderingKey()).isEqualTo("saga:" + message.sourceSagaId());
+  }
+
+  // --- 023: operator actions (contracts/message-operations-api.md) ---
+
+  private static final OperatorRequest FIXED = new OperatorRequest("alice", "downstream fixed");
+
+  private StoredMessage setAsideOrderPlaced() {
+    setup.failDeliveriesOf(OrderPlaced.class, 1_000);
+    setup.publish(new OrderPlaced("o-1"));
+    await(
+        () ->
+            messagesOf(OrderPlaced.class).stream()
+                .anyMatch(m -> m.status() == MessageStatus.SET_ASIDE),
+        WAIT,
+        "the message to be set aside");
+    return messagesOf(OrderPlaced.class).get(0);
+  }
+
+  @Test
+  @DisplayName(
+      "023 US2: a set-aside message, fixed and redelivered by an operator, is handled once and"
+          + " keeps the operator's record")
+  void operatorRedelivers() {
+    assumeTrue(setup.supportsMessageOperations(), "this setup's store takes no operator writes");
+    StoredMessage setAside = setAsideOrderPlaced();
+    setup.failDeliveriesOf(OrderPlaced.class, 0);
+
+    MessageOperationResult result = setup.queries().redeliver(setAside.messageId(), FIXED);
+
+    assertThat(result.applied()).isTrue();
+    await(() -> setup.hasInstance(FulfilmentSaga.class, "RUNNING"), WAIT, "the saga to start");
+    awaitQuiet();
+    assertThat(setup.instanceCount(FulfilmentSaga.class)).isEqualTo(1);
+    assertThat(setup.queries().find(setAside.messageId()))
+        .hasValueSatisfying(
+            m -> {
+              assertThat(m.status()).isEqualTo(MessageStatus.CONSUMED);
+              assertThat(m.operatorAction().kind()).isEqualTo(OperatorActionKind.REDELIVERED);
+              assertThat(m.operatorAction().operator()).isEqualTo("alice");
+            });
+  }
+
+  @Test
+  @DisplayName("023 US3: a discarded message is never delivered, also across a restart")
+  void operatorDiscards() {
+    assumeTrue(setup.supportsMessageOperations(), "this setup's store takes no operator writes");
+    StoredMessage setAside = setAsideOrderPlaced();
+
+    assertThat(setup.queries().discard(setAside.messageId(), FIXED).applied()).isTrue();
+    setup.restart();
+    setup.failDeliveriesOf(OrderPlaced.class, 0);
+    awaitQuiet();
+
+    assertThat(setup.instanceCount(FulfilmentSaga.class)).isZero();
+    assertThat(setup.queries().find(setAside.messageId()))
+        .hasValueSatisfying(
+            m -> {
+              assertThat(m.status()).isEqualTo(MessageStatus.CANCELLED);
+              assertThat(m.operatorAction().kind()).isEqualTo(OperatorActionKind.DISCARDED);
+            });
+  }
+
+  @Test
+  @DisplayName(
+      "023 FR-008: a command whose saga compensated is not redelivered; discarding it changes no"
+          + " saga")
+  void reactedCommandRefused() {
+    assumeTrue(setup.supportsMessageOperations(), "this setup's store takes no operator writes");
+    setup.cards().decline();
+    setup.publish(new InvoiceIssued("i-1"));
+    await(() -> setup.hasInstance(BillingSaga.class, "COMPENSATED"), WAIT, "billing to compensate");
+    awaitQuiet();
+    StoredMessage charge = messagesOf(ChargeCard.class).get(0);
+    int outcomes = messagesOf(SagaCompensated.class).size();
+
+    MessageOperationResult refused = setup.queries().redeliver(charge.messageId(), FIXED);
+
+    assertThat(refused)
+        .isInstanceOfSatisfying(
+            MessageOperationResult.NotApplied.class,
+            notApplied -> {
+              assertThat(notApplied.reason()).isEqualTo(MessageRejection.SENDER_REACTED);
+              assertThat(notApplied.sagaId()).isEqualTo(charge.commandId().sagaId());
+            });
+    assertThat(setup.queries().discard(charge.messageId(), FIXED).applied()).isTrue();
+    awaitQuiet();
+    assertThat(setup.cards().charges()).hasSize(1);
+    assertThat(setup.hasInstance(BillingSaga.class, "COMPENSATED")).isTrue();
+    assertThat(messagesOf(SagaCompensated.class)).hasSize(outcomes);
   }
 }

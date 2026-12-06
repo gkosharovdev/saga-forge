@@ -319,8 +319,78 @@ When the saga is told, the message is set aside in the same transaction as the s
 the message stays and is delivered again after the backoff. A saga that had already ended or was already compensating
 is not changed: the runtime logs `saga.command.failure.ignored` (WARNING, with `sagaType`, `sagaId`, `sender`,
 `command`, `commandId`, `classification` and `reason`: `missing`, `terminal:<status>`, `compensating`,
-`already-compensated`, `not-compensated`, `nothing-committed` or `unknown-sender`). Redelivering a set-aside command
-after its saga compensated runs its handler again but does not compensate twice.
+`already-compensated`, `not-compensated`, `nothing-committed` or `unknown-sender`). The transport stores how the
+report was handled with the message (its sender reaction, below).
+
+### Redeliver or discard a set-aside message
+
+Every runtime with the in-memory transport has a message operations API, `MessageOperations` (the transport's
+`queries()`, a bean in the starter), and the starter exposes it as the `sagamessages` Actuator endpoint. An operator
+lists set-aside messages, fixes the cause, then redelivers one or discards it. Each write records who did it, why and
+when on the message.
+
+- **Redeliver**: the message is delivered again with a fresh attempt count, at once (the relay is woken). It applies to
+  a `SET_ASIDE` message only, and never to a command a saga sent whose saga already reacted to the failure: its saga
+  compensated or recorded a failed compensation (sender reaction `SENDER_REACTED`), so running the command now would
+  act for a saga that undid its work. A saga's command set aside before this version has no recorded reaction and is
+  refused too (`SENDER_REACTION_UNKNOWN`); discard it instead. A command sent outside any saga (`ANNOUNCED`) or one
+  whose saga ignored the report (`IGNORED`) can be redelivered.
+- **Discard**: the message becomes `CANCELLED` and is never delivered, also after a restart, and a keyed send with
+  the same key stores nothing while the message is retained. Discarding reports nothing to a saga. It applies to any
+  `SET_ASIDE` message.
+- Two operators acting on one message at once: exactly one write applies, the other gets `WRONG_STATUS`.
+
+Enable the endpoint's writes as for `sagas`, behind Spring Security:
+
+```properties
+management.endpoints.web.exposure.include=health,sagaforge,sagas,sagamessages
+management.endpoint.sagamessages.access=unrestricted
+```
+
+- `GET /actuator/sagamessages?status=SET_ASIDE&kind=COMMAND&payloadType=…&sagaType=…&sagaId=…&orderingKey=…&limit=50&cursor=…`
+  returns one page in append order and the `next` cursor. `status` is repeatable and defaults to `SET_ASIDE`;
+  `sagaType` and `sagaId` go together. Each message shows its status, attempts, `setAsideAt`, `setAsideReason`, last
+  failure, source saga, `senderReaction` and the latest `operatorAction`, never its payload. A bad parameter is a 400.
+- `GET /actuator/sagamessages/{messageId}` returns the message with its payload; 404 if unknown.
+- `POST /actuator/sagamessages/{messageId}/{action}` with `{"reason": "…"}`, where `action` is `redeliver` or
+  `discard`. The authenticated principal is the operator; without one the answer is 401, without a reason 400. An
+  unknown message is a 404; an action that does not apply is a 409 with the reason (`WRONG_STATUS`,
+  `SENDER_REACTED`, `SENDER_REACTION_UNKNOWN`), the status and, for a saga's command, the `sagaId` to look up through
+  the `sagas` endpoint.
+
+```bash
+curl -u alice:alice-pw -H 'Content-Type: application/json' \
+  -d '{"reason":"mail address corrected"}' \
+  http://localhost:8080/actuator/sagamessages/<messageId>/redeliver
+```
+
+Protect the writes with a role, as for `sagas`
+(`saga-forge-example-spring/src/test/java/io/github/gkosharovdev/sagaforge/example/spring/SagaMessagesEndpointWebContainerTest.java`):
+
+```java
+    @Bean
+    SecurityFilterChain actuatorSecurity(HttpSecurity http) throws Exception {
+      http.authorizeHttpRequests(
+              requests ->
+                  requests
+                      .requestMatchers(HttpMethod.POST, "/actuator/sagamessages/**")
+                      .hasRole("OPERATOR")
+                      .anyRequest()
+                      .permitAll())
+          .httpBasic(Customizer.withDefaults())
+          // Actuator calls are stateless basic-auth requests with no session cookie to forge;
+          // CSRF protection stays on for everything else.
+          .csrf(csrf -> csrf.ignoringRequestMatchers("/actuator/**"));
+      return http.build();
+    }
+```
+
+After a discard or a successful redelivery the `setAside` health detail and the `ATTENTION` status clear. Each
+applied write logs `saga.transport.message.redelivered` or `saga.transport.message.discarded` (INFO, with the message,
+type, operator and reason); a refused one logs `saga.transport.message.operation.refused` (DEBUG). The
+`saga_forge.message.operations` counter counts every write by `saga_forge.message.action` and
+`saga_forge.message.result`. Under Spring Modulith interop the messages live in Modulith's event publication registry:
+the endpoint answers 503 and Modulith's own tools apply. Do not change `saga_message_store` rows by hand.
 
 ## Statuses an operator sees
 

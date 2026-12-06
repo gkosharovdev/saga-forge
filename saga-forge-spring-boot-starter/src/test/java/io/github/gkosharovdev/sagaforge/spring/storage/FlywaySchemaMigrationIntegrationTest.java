@@ -43,7 +43,7 @@ import org.springframework.context.ConfigurableApplicationContext;
 class FlywaySchemaMigrationIntegrationTest {
 
   private static final List<String> SAGA_FORGE_VERSIONS =
-      List.of("1", "2", "3", "4", "5", "6", "7");
+      List.of("1", "2", "3", "4", "5", "6", "7", "8");
 
   @TempDir Path appMigrations;
 
@@ -124,7 +124,7 @@ class FlywaySchemaMigrationIntegrationTest {
       // The application's tables make the schema non-empty: Saga Forge's history starts with a
       // baseline at 0, then applies every version.
       assertThat(MigrationSchemas.versions(schema, SAGA_FORGE_HISTORY))
-          .containsExactly("0", "1", "2", "3", "4", "5", "6", "7");
+          .containsExactly("0", "1", "2", "3", "4", "5", "6", "7", "8");
       assertThat(
               MigrationSchemas.jdbc(schema)
                   .queryForObject("SELECT saga_forge_first FROM app_t1", Boolean.class))
@@ -140,7 +140,7 @@ class FlywaySchemaMigrationIntegrationTest {
     try (ConfigurableApplicationContext restarted =
         start(schema, "spring.flyway.enabled=true", "spring.flyway.locations=" + location)) {
       assertThat(MigrationSchemas.count(schema, APP_HISTORY)).isEqualTo(62);
-      assertThat(MigrationSchemas.count(schema, SAGA_FORGE_HISTORY)).isEqualTo(8);
+      assertThat(MigrationSchemas.count(schema, SAGA_FORGE_HISTORY)).isEqualTo(9);
     }
   }
 
@@ -170,7 +170,7 @@ class FlywaySchemaMigrationIntegrationTest {
 
     try (ConfigurableApplicationContext context =
         start(schema, "saga-forge.recovery.enabled=false")) {
-      List<String> expected = numbers(baseline, 7);
+      List<String> expected = numbers(baseline, 8);
       assertThat(MigrationSchemas.versions(schema, SAGA_FORGE_HISTORY)).isEqualTo(expected);
       assertThat(MigrationSchemas.types(schema, SAGA_FORGE_HISTORY).getFirst())
           .isEqualTo("BASELINE");
@@ -205,7 +205,7 @@ class FlywaySchemaMigrationIntegrationTest {
     assertThat(MigrationSchemas.exists(schema, SAGA_FORGE_HISTORY)).isFalse();
 
     try (ConfigurableApplicationContext after = start(schema)) {
-      assertThat(MigrationSchemas.versions(schema, SAGA_FORGE_HISTORY)).containsExactly("7");
+      assertThat(MigrationSchemas.versions(schema, SAGA_FORGE_HISTORY)).containsExactly("8");
       after.getBean(EventPublisher.class).publish(new StockUnavailableEvent("o-9"));
       awaitStatus(schema, FulfilmentSaga.class, "COMPLETED");
     }

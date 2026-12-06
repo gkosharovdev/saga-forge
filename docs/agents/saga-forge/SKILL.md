@@ -166,6 +166,17 @@ public class OrderProcessingSaga {
   `GET /actuator/sagas/{id}`, `POST /actuator/sagas/{id}/{resume-compensation|compensate|resolve}` with
   `{"reason": "..."}`); the POST needs `management.endpoint.sagas.access=unrestricted` and an authenticated principal,
   so secure it with Spring Security.
+- Handle a set-aside message through `MessageOperations` (the in-memory transport's `queries()`, a bean with the
+  starter), each write with an `OperatorRequest`: `list(MessageListing)` (default status `SET_ASIDE`, keyset
+  `MessageCursor`), `find(messageId)` (with payload), `redeliver` (back to `UNCONSUMED`, fresh attempts, delivered at
+  once) and `discard` (`CANCELLED`, never delivered, its keyed id not reused while retained). Each returns
+  `MessageOperationResult.Applied` or `NotApplied` with a `MessageRejection` (`NOT_FOUND`, `WRONG_STATUS`,
+  `SENDER_REACTED`, `SENDER_REACTION_UNKNOWN`, `NOT_SUPPORTED`). A saga's command is redelivered only when its saga
+  ignored the failure; one whose saga compensated is refused. Over HTTP: the `sagamessages` endpoint
+  (`GET /actuator/sagamessages`, `GET /actuator/sagamessages/{id}`,
+  `POST /actuator/sagamessages/{id}/{redeliver|discard}` with `{"reason": "..."}`), writes behind
+  `management.endpoint.sagamessages.access=unrestricted` and Spring Security; 503 under Spring Modulith interop. In a
+  test: `fixture.whenMessageOperator(messages -> messages.discard(id, request)).expectCommandDiscarded(Type.class)`.
 - Carry a correlation id (or tenant, request id) with a saga through process metadata: with the starter set
   `saga-forge.metadata.mdc-keys=correlationId` and put the key in SLF4J's MDC where the request comes in; the saga
   started there keeps it, and its steps, handlers and compensations find it back in the MDC, across the transport and
@@ -217,6 +228,8 @@ public class OrderProcessingSaga {
 - Don't expect an operator to retry a `FAILED` saga's failed step: there is no retry yet; compensate it or mark it
   resolved. Don't allow the `sagas` endpoint's write access without Spring Security, and don't turn on
   `saga-forge.operations.expose-context-values` when context values hold personal data.
+- Don't update `saga_message_store` rows by hand to redeliver or drop a message, and don't redeliver a saga's command
+  after its saga compensated: use `MessageOperations` or the `sagamessages` endpoint, which refuse it.
 - Don't look for `REQUIRES_INTERVENTION`: a failed compensation ends `COMPENSATION_FAILED` (existing Postgres
   databases get it from schema version V2, `migrate` applies it).
 - Don't copy Saga Forge's `schema.sql` or its migrations into the application's own Flyway location, and don't set

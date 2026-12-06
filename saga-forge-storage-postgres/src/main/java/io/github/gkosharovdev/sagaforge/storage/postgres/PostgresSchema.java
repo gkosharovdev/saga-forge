@@ -36,7 +36,8 @@ public final class PostgresSchema {
           new SchemaVersion(4, "active standby relay"),
           new SchemaVersion(5, "saga operations"),
           new SchemaVersion(6, "process metadata"),
-          new SchemaVersion(7, "failure causes"));
+          new SchemaVersion(7, "failure causes"),
+          new SchemaVersion(8, "message operations"));
 
   private PostgresSchema() {}
 

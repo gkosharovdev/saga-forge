@@ -5,6 +5,7 @@ import io.github.gkosharovdev.sagaforge.core.command.CommandFailed;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifier;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageOperations;
 import io.github.gkosharovdev.sagaforge.core.operations.SagaOperations;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.AggregateEventSource;
@@ -87,6 +88,7 @@ public final class SagaFixture {
   private final Map<String, Map<String, String>> compensations = new ConcurrentHashMap<>();
   private final boolean recoverOnTime;
   private final SagaOperations operations;
+  private final MessageOperations messages;
 
   private SagaFixture(
       InMemorySagaInfrastructure infrastructure,
@@ -110,6 +112,7 @@ public final class SagaFixture {
     this.aggregateTypes = aggregateTypes;
     this.recoverOnTime = recoverOnTime;
     this.operations = new FixtureOperations(runtime::operations, this::drain);
+    this.messages = new FixtureMessageOperations(transport, clock::instant, this::drain);
   }
 
   /** The fixture over a runtime an integration assembled from {@code infrastructure}. */
@@ -271,6 +274,30 @@ public final class SagaFixture {
       throw new IllegalArgumentException("repair must not be null");
     }
     return new Then(this, operate(repair), null);
+  }
+
+  /**
+   * Operator actions on the outbox commands the fixture gave up on ({@code
+   * specs/023-message-operations}): list, find, redeliver and discard them, by the rules the
+   * message stores apply. Each one's id is its command id's value, as the in-memory transport
+   * stores it. The fixture keeps only given-up commands, so listings show those, redelivered or
+   * discarded or not; a redelivery is delivered before the call returns.
+   */
+  public MessageOperations messages() {
+    return messages;
+  }
+
+  /**
+   * Runs {@code action} (an operator action through {@link #messages()}) and collects what it
+   * caused, as {@link #when} does: a redelivered command's handling, or its next give-up.
+   *
+   * @throws IllegalArgumentException if {@code action} is {@code null}
+   */
+  public Then whenMessageOperator(java.util.function.Consumer<MessageOperations> action) {
+    if (action == null) {
+      throw new IllegalArgumentException("action must not be null");
+    }
+    return new Then(this, invoke(() -> action.accept(messages)), null);
   }
 
   /** Every command handled in a committed unit of work so far, history included. */

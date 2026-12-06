@@ -1,6 +1,7 @@
 package io.github.gkosharovdev.sagaforge.spring.transport;
 
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageOperations;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDispatcher;
 import io.github.gkosharovdev.sagaforge.core.spi.MetadataAccessor;
 import io.github.gkosharovdev.sagaforge.core.spi.Outbox;
@@ -86,6 +87,17 @@ public class InMemoryTransportConfiguration {
         .metadataAccessor(metadataAccessor.getIfAvailable(() -> MetadataAccessor.NONE))
         .failureClassifiers(failureClassifiers.getIfAvailable(FailureClassifiers::none))
         .build();
+  }
+
+  /**
+   * The transport's operator API for its messages ({@code specs/023-message-operations}): list,
+   * redeliver and discard set-aside messages. Under Spring Modulith interop the registry takes no
+   * operator writes: they answer {@code NOT_SUPPORTED}, and the {@code sagamessages} endpoint 503.
+   */
+  @Bean
+  @ConditionalOnMissingBean(MessageOperations.class)
+  public MessageOperations sagaForgeMessageOperations(InMemoryTransport transport) {
+    return transport.queries();
   }
 
   @Bean

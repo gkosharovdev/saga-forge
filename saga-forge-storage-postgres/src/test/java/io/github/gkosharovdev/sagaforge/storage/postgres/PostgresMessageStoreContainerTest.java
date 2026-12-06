@@ -6,14 +6,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTriggerKind;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageOperationResult;
+import io.github.gkosharovdev.sagaforge.core.operations.OperatorAction;
+import io.github.gkosharovdev.sagaforge.core.operations.OperatorActionKind;
 import io.github.gkosharovdev.sagaforge.core.outcome.OutcomeTrigger;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaCompensated;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaCompleted;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaFailed;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.TransactionBoundary;
+import io.github.gkosharovdev.sagaforge.core.spi.store.DeliveryFailure;
 import io.github.gkosharovdev.sagaforge.core.spi.store.LeaderLease;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageKind;
+import io.github.gkosharovdev.sagaforge.core.spi.store.MessageStatus;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageStore;
 import io.github.gkosharovdev.sagaforge.core.spi.store.NewMessage;
 import io.github.gkosharovdev.sagaforge.core.spi.store.StoredMessage;
@@ -262,5 +267,52 @@ class PostgresMessageStoreContainerTest extends MessageStoreContract {
                 "SELECT leased_by FROM saga_message_store WHERE message_id = ?", "m"))
         .singleElement()
         .satisfies(row -> assertThat(row.get("leased_by")).isEqualTo("A"));
+  }
+
+  // --- 023: operator writes on Postgres (contracts/message-store-spi.md rule 1) ---
+
+  @Test
+  @DisplayName("023 FR-006: eight connections redeliver one message at once; exactly one applies")
+  void concurrentRedelivery() throws Exception {
+    appendCommitted(event("a", "k"));
+    lease("c", T0, 10);
+    log.setAside("c", "a", new DeliveryFailure("x.Boom", "boom", T0), "MAX_ATTEMPTS");
+    OperatorAction action =
+        new OperatorAction(OperatorActionKind.REDELIVERED, "alice", "fixed", T0.plusSeconds(5));
+    ExecutorService pool = Executors.newFixedThreadPool(8);
+    try {
+      List<Future<MessageOperationResult>> results = new ArrayList<>();
+      for (int i = 0; i < 8; i++) {
+        results.add(pool.submit(() -> log.redeliver("a", action, T0.plusSeconds(5))));
+      }
+      List<MessageOperationResult> answers = new ArrayList<>();
+      for (Future<MessageOperationResult> result : results) {
+        answers.add(result.get(30, TimeUnit.SECONDS));
+      }
+      assertThat(answers).filteredOn(MessageOperationResult::applied).hasSize(1);
+      assertThat(answers)
+          .filteredOn(answer -> !answer.applied())
+          .allSatisfy(
+              answer ->
+                  assertThat(answer)
+                      .isEqualTo(
+                          MessageOperationResult.NotApplied.wrongStatus(MessageStatus.UNCONSUMED)));
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  @DisplayName("023: find returns an unreadable payload as its stored text")
+  void findUnreadable() {
+    appendCommitted(event("a", "k"));
+    makeUnreadable("a");
+
+    assertThat(log.find("a"))
+        .hasValueSatisfying(
+            message -> {
+              assertThat(message.payload()).isInstanceOf(String.class);
+              assertThat((String) message.payload()).contains("o-a");
+            });
   }
 }

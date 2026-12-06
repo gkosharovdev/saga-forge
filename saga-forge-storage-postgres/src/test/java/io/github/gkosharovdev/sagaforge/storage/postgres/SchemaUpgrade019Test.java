@@ -64,8 +64,9 @@ class SchemaUpgrade019Test {
               .as(table)
               .containsExactlyInAnyOrderElementsOf(
                   columns(statement, FRESH, table).stream()
-                      // 022 added the failure_causes column after 019.
+                      // 022 added the failure_causes column after 019, 023 the operator columns.
                       .filter(column -> !column.startsWith("failure_causes "))
+                      .filter(column -> !SchemaUpgrade022Test.addedBy023(table, column))
                       .toList());
         }
 

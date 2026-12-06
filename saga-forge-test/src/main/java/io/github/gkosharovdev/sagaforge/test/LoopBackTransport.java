@@ -9,6 +9,7 @@ import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandFailure;
+import io.github.gkosharovdev.sagaforge.core.spi.CommandFailureReaction;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandReceiver;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDelivery;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDispatcher;
@@ -21,6 +22,7 @@ import io.github.gkosharovdev.sagaforge.core.spi.OutgoingCommand;
 import io.github.gkosharovdev.sagaforge.core.spi.OutgoingMessages;
 import io.github.gkosharovdev.sagaforge.core.spi.ScheduledMessage;
 import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
+import io.github.gkosharovdev.sagaforge.core.spi.store.DeliveryFailure;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageKind;
 import java.time.Duration;
 import java.time.Instant;
@@ -33,6 +35,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -85,6 +88,8 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
   private final System.Logger logger;
   private final MetadataAccessor metadataAccessor;
   private final FixtureCommandInterceptor interceptor;
+  private final SetAsideCommands setAside;
+  private final Supplier<Instant> now;
   private final ThreadLocal<Boolean> draining = ThreadLocal.withInitial(() -> false);
   private volatile Recording recording;
 
@@ -101,6 +106,8 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
    * @param classifiers classify a failed command, as the runtime's (022)
    * @param domainTypes find a command type's declared retry budget (022)
    * @param retryPause waits out a declared budget's backoff, by advancing the fixture clock (022)
+   * @param setAside keeps the commands given up on, for an operator (023)
+   * @param now the fixture clock's time
    */
   LoopBackTransport(
       int outboxCommandAttempts,
@@ -112,7 +119,11 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
       FixtureCommandInterceptor interceptor,
       FailureClassifiers classifiers,
       DomainTypes domainTypes,
-      Consumer<Duration> retryPause) {
+      Consumer<Duration> retryPause,
+      SetAsideCommands setAside,
+      Supplier<Instant> now) {
+    this.setAside = setAside;
+    this.now = now;
     this.classifiers = classifiers;
     this.domainTypes = domainTypes;
     this.retryPause = retryPause;
@@ -287,6 +298,22 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
     staged.clear();
     outcomes.clear();
     commandFailures.clear();
+    setAside.clear();
+  }
+
+  /**
+   * @return the commands given up on, for an operator (023)
+   */
+  SetAsideCommands setAsideCommands() {
+    return setAside;
+  }
+
+  /**
+   * Queues a command an operator redelivered (023); the next drain delivers it with a fresh attempt
+   * count.
+   */
+  synchronized void redeliver(SetAsideCommands.Entry entry) {
+    queue.add(new QueuedCommand(entry.command(), entry.metadata()));
   }
 
   /**
@@ -399,6 +426,7 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
     for (int attempt = 1; ; attempt++) {
       RuntimeException failure = attempt(commands, command, metadata);
       if (failure == null) {
+        setAside.consumed(command.commandId().value(), now.get());
         return;
       }
       Recording open = recording;
@@ -414,14 +442,15 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
       }
       FailureClassification classification =
           isFinal ? FailureClassification.FINAL : FailureClassification.EXHAUSTED;
+      CommandSetAside givenUp =
+          new CommandSetAside(
+              command.command().getClass(),
+              command.commandId(),
+              classification,
+              failure.getClass().getName(),
+              attempt);
       if (open != null) {
-        open.setAside(
-            new CommandSetAside(
-                command.command().getClass(),
-                command.commandId(),
-                classification,
-                failure.getClass().getName(),
-                attempt));
+        open.setAside(givenUp);
       }
       CommandFailure report =
           new CommandFailure(
@@ -430,16 +459,28 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
               failure.getClass().getName(),
               attempt,
               classified.causes());
+      AtomicReference<CommandFailureReaction> reaction =
+          new AtomicReference<>(CommandFailureReaction.UNKNOWN);
       try {
-        commands.receiveFailure(report, transaction -> {});
+        commands.receiveFailure(report, (transaction, handled) -> reaction.set(handled));
       } catch (UnsupportedOperationException noReceiver) {
         if (command.commandId().sagaScoped()) {
           throw noReceiver;
         }
         // A receiver without receiveFailure: the command is only set aside, as the relay does.
       }
+      setAside.setAside(
+          command, metadata, givenUp, failureMessage(failure), reaction.get(), now.get());
       return;
     }
+  }
+
+  /** The failure's message, cut to what a stored delivery failure keeps. */
+  private static String failureMessage(RuntimeException failure) {
+    String message = failure.getMessage();
+    return message != null && message.length() > DeliveryFailure.MAX_MESSAGE_LENGTH
+        ? message.substring(0, DeliveryFailure.MAX_MESSAGE_LENGTH)
+        : message;
   }
 
   /**

@@ -83,7 +83,8 @@ class PlainJavaMigrationExampleTest {
     migrate(dataSource);
 
     assertThat(historyRows(dataSource))
-        .containsExactly("BASELINE:1", "SQL:2", "SQL:3", "SQL:4", "SQL:5", "SQL:6", "SQL:7");
+        .containsExactly(
+            "BASELINE:1", "SQL:2", "SQL:3", "SQL:4", "SQL:5", "SQL:6", "SQL:7", "SQL:8");
   }
 
   private static List<String> historyRows(DataSource dataSource) {

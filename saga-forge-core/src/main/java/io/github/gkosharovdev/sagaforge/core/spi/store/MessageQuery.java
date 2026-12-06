@@ -16,6 +16,9 @@ import java.util.Set;
  * @param limit at most this many, 1 to {@link #MAX_LIMIT}
  * @param includePayload whether to decode payloads; an undecodable payload is then left out, never
  *     thrown
+ * @param kind only messages of this kind; {@code null} for any ({@code
+ *     specs/023-message-operations})
+ * @param afterPosition only messages after this position, for keyset paging; 0 for all (023)
  */
 public record MessageQuery(
     Set<MessageStatus> statuses,
@@ -24,7 +27,9 @@ public record MessageQuery(
     String orderingKey,
     String payloadType,
     int limit,
-    boolean includePayload) {
+    boolean includePayload,
+    MessageKind kind,
+    long afterPosition) {
 
   /** The largest {@link #limit()}. */
   public static final int MAX_LIMIT = 1_000;
@@ -40,6 +45,31 @@ public record MessageQuery(
       throw new IllegalArgumentException(
           "limit must be between 1 and " + MAX_LIMIT + ", but is " + limit);
     }
+    if (afterPosition < 0) {
+      throw new IllegalArgumentException(
+          "afterPosition must not be negative, but is " + afterPosition);
+    }
+  }
+
+  /** A query of any kind from the start (the 007 shape). */
+  public MessageQuery(
+      Set<MessageStatus> statuses,
+      String sourceSagaType,
+      String sourceSagaId,
+      String orderingKey,
+      String payloadType,
+      int limit,
+      boolean includePayload) {
+    this(
+        statuses,
+        sourceSagaType,
+        sourceSagaId,
+        orderingKey,
+        payloadType,
+        limit,
+        includePayload,
+        null,
+        0);
   }
 
   /**
@@ -59,7 +89,9 @@ public record MessageQuery(
             || (sourceSagaType.equals(message.sourceSagaType())
                 && sourceSagaId.equals(message.sourceSagaId())))
         && (orderingKey == null || orderingKey.equals(message.orderingKey()))
-        && (payloadType == null || payloadType.equals(message.payloadType()));
+        && (payloadType == null || payloadType.equals(message.payloadType()))
+        && (kind == null || kind == message.kind())
+        && message.position() > afterPosition;
   }
 
   /** Builds a {@link MessageQuery}. */
@@ -72,6 +104,8 @@ public record MessageQuery(
     private String payloadType;
     private int limit = DEFAULT_LIMIT;
     private boolean includePayload;
+    private MessageKind kind;
+    private long afterPosition;
 
     private Builder() {}
 
@@ -106,9 +140,35 @@ public record MessageQuery(
       return this;
     }
 
+    /**
+     * @param messageKind the kind, or {@code null} for any
+     * @return this builder
+     */
+    public Builder kind(MessageKind messageKind) {
+      this.kind = messageKind;
+      return this;
+    }
+
+    /**
+     * @param position only messages after this position; 0 for all
+     * @return this builder
+     */
+    public Builder afterPosition(long position) {
+      this.afterPosition = position;
+      return this;
+    }
+
     public MessageQuery build() {
       return new MessageQuery(
-          statuses, sourceSagaType, sourceSagaId, orderingKey, payloadType, limit, includePayload);
+          statuses,
+          sourceSagaType,
+          sourceSagaId,
+          orderingKey,
+          payloadType,
+          limit,
+          includePayload,
+          kind,
+          afterPosition);
     }
   }
 }

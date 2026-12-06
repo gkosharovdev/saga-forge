@@ -128,6 +128,11 @@ public final class SpringSetup implements TransportAcceptanceSuite.Setup {
   }
 
   @Override
+  public boolean supportsMessageOperations() {
+    return !modulith;
+  }
+
+  @Override
   public PaymentService payments() {
     return services.payments();
   }

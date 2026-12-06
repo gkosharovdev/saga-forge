@@ -5,6 +5,7 @@ import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTrigger;
 import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTriggerKind;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandFailure;
+import io.github.gkosharovdev.sagaforge.core.spi.CommandFailureReaction;
 import io.github.gkosharovdev.sagaforge.core.spi.HandlingOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaFailure;
@@ -17,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -77,6 +79,24 @@ final class CommandFailureHandler {
    *     set aside
    */
   void handle(CommandFailure report, Consumer<LocalTransaction> setAside) {
+    if (setAside == null) {
+      throw new IllegalArgumentException("report and setAside must not be null");
+    }
+    handle(report, (tx, reaction) -> setAside.accept(tx));
+  }
+
+  /**
+   * Reacts to {@code report} and tells {@code setAside} how it reacted ({@code
+   * specs/023-message-operations} contracts/command-failure-reaction.md): {@code SENDER_REACTED}
+   * when the sending instance compensated or recorded a failed compensation, {@code IGNORED} when
+   * it could not react, {@code ANNOUNCED} when no saga sent the command.
+   *
+   * @throws IllegalArgumentException if an argument is {@code null}
+   * @throws IllegalStateException if a unit of work is running on this thread
+   * @throws RuntimeException if the reaction could not be recorded; nothing was set aside
+   */
+  void handle(
+      CommandFailure report, BiConsumer<LocalTransaction, CommandFailureReaction> setAside) {
     if (report == null || setAside == null) {
       throw new IllegalArgumentException("report and setAside must not be null");
     }
@@ -136,7 +156,8 @@ final class CommandFailureHandler {
     }
   }
 
-  private Reaction react(CommandFailure report, Consumer<LocalTransaction> setAside) {
+  private Reaction react(
+      CommandFailure report, BiConsumer<LocalTransaction, CommandFailureReaction> setAside) {
     if (!report.sagaScoped()) {
       return new Reaction(null, reportUnscoped(report, setAside));
     }
@@ -177,12 +198,14 @@ final class CommandFailureHandler {
       SagaModel saga,
       Correlation about,
       CommandFailure report,
-      Consumer<LocalTransaction> setAside,
+      BiConsumer<LocalTransaction, CommandFailureReaction> setAside,
       List<Supplier<List<Throwable>>> afterRelease) {
     CompensationTrigger trigger =
         CompensationTrigger.commandFailed(report, with.settings().sources().now());
     UnitOfWork unitOfWork = UnitOfWork.forInstance(with, saga, report.sagaId(), about);
-    switch (unitOfWork.run(StartCompensation.afterCommandFailure(trigger, setAside))) {
+    switch (unitOfWork.run(
+        StartCompensation.afterCommandFailure(
+            trigger, tx -> setAside.accept(tx, CommandFailureReaction.SENDER_REACTED)))) {
       case UnitOfWork.Skipped<CompensationTrigger, StartCompensation.NotStarted> skipped -> {
         return ignore(about, report, reasonOf(skipped.reason(), report.sagaId()), setAside);
       }
@@ -208,10 +231,12 @@ final class CommandFailureHandler {
       Correlation about,
       String forStep,
       CommandFailure report,
-      Consumer<LocalTransaction> setAside,
+      BiConsumer<LocalTransaction, CommandFailureReaction> setAside,
       List<Supplier<List<Throwable>>> afterRelease) {
     UnitOfWork unitOfWork = UnitOfWork.forInstance(with, saga, report.sagaId(), about);
-    switch (unitOfWork.run(new RecordCompensationCommandFailure(forStep, report, setAside))) {
+    switch (unitOfWork.run(
+        new RecordCompensationCommandFailure(
+            forStep, report, tx -> setAside.accept(tx, CommandFailureReaction.SENDER_REACTED)))) {
       case UnitOfWork.Skipped<SagaFailure, String> skipped -> {
         return ignore(about, report, skipped.reason(), setAside);
       }
@@ -230,11 +255,14 @@ final class CommandFailureHandler {
    * No saga sent the command (022 F2): set it aside and announce a {@code CommandFailed} in one
    * standalone unit of work, then hand the batch on after the commit.
    */
-  private String reportUnscoped(CommandFailure report, Consumer<LocalTransaction> setAside) {
+  private String reportUnscoped(
+      CommandFailure report, BiConsumer<LocalTransaction, CommandFailureReaction> setAside) {
     EngineSettings settings = with.settings();
     UnitOfWork unitOfWork =
         UnitOfWork.standalone(settings, with.diagnostics(), SagaMetadata.empty());
-    switch (unitOfWork.run(new ReportCommandFailure(report, setAside))) {
+    switch (unitOfWork.run(
+        new ReportCommandFailure(
+            report, tx -> setAside.accept(tx, CommandFailureReaction.ANNOUNCED)))) {
       case UnitOfWork.Committed<Optional<CommandFailed>, Void> committed -> {
         with.diagnostics().commandFailed(unitOfWork.correlation(), report);
         committed.release();
@@ -261,7 +289,7 @@ final class CommandFailureHandler {
       Correlation about,
       CommandFailure report,
       String reason,
-      Consumer<LocalTransaction> setAside) {
+      BiConsumer<LocalTransaction, CommandFailureReaction> setAside) {
     EngineSettings settings = with.settings();
     HandleCommand.run(
         settings,
@@ -277,7 +305,8 @@ final class CommandFailureHandler {
                             new IllegalStateException(
                                 "no transaction is active to set "
                                     + report.commandId()
-                                    + " aside"))));
+                                    + " aside")),
+                CommandFailureReaction.IGNORED));
     with.diagnostics().commandFailureIgnored(about, report, reason);
     return IGNORED;
   }

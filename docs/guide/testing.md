@@ -173,6 +173,27 @@ Source: `saga-forge-example/src/test/java/io/github/gkosharovdev/sagaforge/examp
 
 `result().outboxFailures()` still lists every failed attempt; `result().commands()` leaves out the failed command.
 
+### Redeliver or discard a given-up command
+
+The fixture keeps every outbox command it gave up on, as the message store keeps it. `fixture.messages()` lists, finds,
+redelivers and discards them by the rules production applies (see
+[Operations](operations.md#redeliver-or-discard-a-set-aside-message)): a saga's command whose saga compensated is
+refused `SENDER_REACTED`. `whenMessageOperator(...)` runs the operator action and returns expectations over what it
+caused; a redelivered command is delivered before the call returns:
+
+```java
+    attached
+        .fixture()
+        .whenMessageOperator(messages -> assertThat(messages.discard(id, ALICE).applied()).isTrue())
+        .expectCommandDiscarded(SendWelcome.class)
+        .expectNoCommandSetAside();
+```
+
+Source: `saga-forge-test/src/test/java/io/github/gkosharovdev/sagaforge/test/MessageOperationsFixtureTest.java`.
+
+A message's id is its command id's value; `messages().list(MessageListing.builder().build())` shows the set-aside ones.
+A redelivery that fails again shows as `expectCommandSetAside(...)`. `reset()` forgets every kept command.
+
 ## Deadlines
 
 The fixture's clock only moves when the test says so. `whenTimeElapses(Duration)` and `whenTimeReaches(Instant)` move

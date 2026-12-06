@@ -3,6 +3,8 @@ package io.github.gkosharovdev.sagaforge.transport.inmemory.internal;
 import io.github.gkosharovdev.sagaforge.core.failure.ClassificationSource;
 import io.github.gkosharovdev.sagaforge.core.failure.ClassifiedFailure;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageOperationResult;
+import io.github.gkosharovdev.sagaforge.core.operations.OperatorRequest;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageStatus;
 import io.github.gkosharovdev.sagaforge.core.spi.store.StoredMessage;
 import io.github.gkosharovdev.sagaforge.core.telemetry.SagaTelemetrySettings;
@@ -28,6 +30,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -80,6 +83,14 @@ public final class TransportInstrumentation {
   /** Keyed commands not stored because their id was already stored (021). */
   static final String COMMAND_DUPLICATES = "saga_forge.command.duplicates";
 
+  /** Operator writes on messages, by action and result (023). */
+  static final String MESSAGE_OPERATIONS = "saga_forge.message.operations";
+
+  static final AttributeKey<String> MESSAGE_ACTION =
+      AttributeKey.stringKey("saga_forge.message.action");
+  static final AttributeKey<String> MESSAGE_RESULT =
+      AttributeKey.stringKey("saga_forge.message.result");
+
   static final AttributeKey<String> COMMAND_TYPE =
       AttributeKey.stringKey("saga_forge.command.type");
 
@@ -115,6 +126,7 @@ public final class TransportInstrumentation {
   private final LongCounter commandFailures;
   private final LongCounter leadershipChanges;
   private final LongCounter commandDuplicates;
+  private final LongCounter messageOperations;
   private final Set<String> failedKinds = ConcurrentHashMap.newKeySet();
 
   /**
@@ -143,6 +155,64 @@ public final class TransportInstrumentation {
     this.commandFailures = meter.counterBuilder(COMMAND_FAILURES).setUnit("{command}").build();
     this.leadershipChanges = meter.counterBuilder(LEADERSHIP_CHANGES).setUnit("{change}").build();
     this.commandDuplicates = meter.counterBuilder(COMMAND_DUPLICATES).setUnit("{command}").build();
+    this.messageOperations =
+        meter.counterBuilder(MESSAGE_OPERATIONS).setUnit("{operation}").build();
+  }
+
+  /**
+   * Logs and counts one operator write on a message ({@code specs/023-message-operations}
+   * contracts/message-operations-api.md "Side effects of an applied write").
+   *
+   * @param action {@code redeliver} or {@code discard}
+   * @param messageId the message the operator named
+   * @param request who asked and why
+   * @param result what the store answered
+   */
+  public void messageOperation(
+      String action, String messageId, OperatorRequest request, MessageOperationResult result) {
+    String outcome =
+        switch (result) {
+          case MessageOperationResult.Applied applied -> "applied";
+          case MessageOperationResult.NotApplied notApplied ->
+              notApplied.reason().name().toLowerCase(Locale.ROOT);
+        };
+    if (result instanceof MessageOperationResult.Applied applied) {
+      StoredMessage message = applied.message();
+      boolean sagaScoped = message.commandId() != null && message.commandId().sagaScoped();
+      logger.log(
+          Level.INFO,
+          () ->
+              "saga.transport.message."
+                  + ("redeliver".equals(action) ? "redelivered" : "discarded")
+                  + " message="
+                  + message.messageId()
+                  + " payloadType="
+                  + message.payloadType()
+                  + " kind="
+                  + message.kind()
+                  + " orderingKey="
+                  + message.orderingKey()
+                  + " operator="
+                  + request.operator()
+                  + " reason="
+                  + request.reason()
+                  + (sagaScoped ? " sagaId=" + message.commandId().sagaId() : ""));
+    } else {
+      logger.log(
+          Level.DEBUG,
+          () ->
+              "saga.transport.message.operation.refused action="
+                  + action
+                  + " message="
+                  + messageId
+                  + " result="
+                  + outcome);
+    }
+    try {
+      messageOperations.add(1, Attributes.of(MESSAGE_ACTION, action, MESSAGE_RESULT, outcome));
+    } catch (RuntimeException failure) {
+      failed(MESSAGE_OPERATIONS, failure);
+    }
   }
 
   /** A change of this relay's leadership ({@code specs/013-active-standby-relay} R9). */

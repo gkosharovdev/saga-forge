@@ -1,6 +1,7 @@
 package io.github.gkosharovdev.sagaforge.spring.test;
 
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassifiers;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageOperations;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDispatcher;
 import io.github.gkosharovdev.sagaforge.core.spi.MetadataAccessor;
 import io.github.gkosharovdev.sagaforge.core.spi.Outbox;
@@ -171,6 +172,17 @@ public class SagaForgeTestAutoConfiguration {
       SagaRuntime runtime,
       SynchronousDelivery delivery) {
     return infrastructure.fixture(runtime, delivery.receiver(runtime));
+  }
+
+  /**
+   * The attached fixture's operator actions on given-up commands ({@code
+   * specs/023-message-operations}), so the {@code sagamessages} endpoint answers in test mode too.
+   */
+  @Bean
+  @Lazy
+  @ConditionalOnMissingBean(MessageOperations.class)
+  MessageOperations sagaForgeTestMessageOperations(SagaFixture sagaForgeTestFixture) {
+    return sagaForgeTestFixture.messages();
   }
 
   @Bean

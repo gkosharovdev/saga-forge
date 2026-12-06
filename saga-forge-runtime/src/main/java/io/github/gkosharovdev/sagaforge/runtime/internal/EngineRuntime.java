@@ -7,6 +7,7 @@ import io.github.gkosharovdev.sagaforge.core.command.CommandGateway;
 import io.github.gkosharovdev.sagaforge.core.event.EventPublisher;
 import io.github.gkosharovdev.sagaforge.core.operations.SagaOperations;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandFailure;
+import io.github.gkosharovdev.sagaforge.core.spi.CommandFailureReaction;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDelivery;
 import io.github.gkosharovdev.sagaforge.core.spi.HandlingReport;
 import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
@@ -18,6 +19,7 @@ import java.lang.reflect.Modifier;
 import java.util.Collection;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -180,6 +182,15 @@ public final class EngineRuntime {
    */
   public void receiveCommandFailure(
       CommandFailure failure, Consumer<LocalTransaction> inTransaction) {
+    commandFailures.handle(failure, inTransaction);
+  }
+
+  /**
+   * Reacts to a transport's report and tells it how ({@code specs/023-message-operations}
+   * contracts/command-failure-reaction.md).
+   */
+  public void receiveCommandFailure(
+      CommandFailure failure, BiConsumer<LocalTransaction, CommandFailureReaction> inTransaction) {
     commandFailures.handle(failure, inTransaction);
   }
 

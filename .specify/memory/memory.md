@@ -1570,7 +1570,9 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
   relay signal and records no operator. Redelivery leaves no trace of who asked for it in any store. G-008-02 (closed
   by 015) covered instances only; its redelivery half was never built.
 - **Origin**: booking-service SF-23, issue #36.
-- **Status**: open, missing feature, roadmap 023 (message operations).
+- **Status**: closed by `specs/023-message-operations` (2026-12-06): `MessageOperations` (list, find, redeliver,
+  discard with an `OperatorRequest`), the operator recorded on the message, the relay signalled on a redelivery, the
+  starter's `sagamessages` endpoint and the fixture's `messages()`. Remaining limits: G-023-01 to G-023-07.
 
 ### G-ADOPT-17: An outbox command's handler always runs inside a database transaction
 - **Description**: `CommandReceiver.receive` runs the handler in a unit of work of its own and marks the message
@@ -2351,3 +2353,50 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
   across `saga-forge-runtime` and `saga-forge-transport-inmemory` (T061).
 - **Origin**: `specs/022-outbox-failure-policy` implementation (T055 to T061), 2026-12-05.
 - **Status**: accepted (documented in `saga-forge-test/README.md` and the guide's limitations).
+
+## Message operations (023)
+
+### G-023-01: A saga's command set aside before V8 cannot be redelivered
+- **Description**: the sender reaction is stored with a set-aside only since V8 (`sender_reaction`). A saga-scoped
+  command set aside earlier has none, and a redelivery is refused `SENDER_REACTION_UNKNOWN` (FR-008: refuse unless
+  the reaction is known to be `IGNORED`). Most such commands made their saga compensate, so refusing is the safe side.
+- **Status**: accepted; discard them. No backfill from saga state (research R2).
+
+### G-023-02: Only the latest operator action is stored with a message
+- **Description**: `operator_action`/`operator_name`/`operator_reason`/`operator_at` hold the latest write; a message
+  redelivered, set aside again and then discarded keeps only the discard. Earlier actions are in the INFO log lines
+  (`saga.transport.message.redelivered`/`.discarded`) and the `saga_forge.message.operations` counter.
+- **Status**: deferred until someone needs a full audit table (research R5).
+
+### G-023-03: A discarded keyed message holds its key only while retained
+- **Description**: a discard keeps a keyed id from being revived by `appendIfAbsent` (the `REVIVE_CANCELLED` guard),
+  but once the retention sweep removes the row the key is free again, as G-021-03.
+- **Status**: accepted, as G-021-03.
+
+### G-023-04: A Kafka transport must implement message operations
+- **Description**: `MessageOperations` and the `MessageStore` operator methods are transport-agnostic; a Kafka
+  transport must store the sender reaction with its dead-letter records and implement redeliver/discard by the same
+  rules (`StoredMessage.redeliveryRefusal()`), or answer `NOT_SUPPORTED`.
+- **Status**: open, with the Kafka transport.
+
+### G-023-05: No message operations under Spring Modulith interop
+- **Description**: under interop the messages live in Modulith's event publication registry. The starter still
+  registers the transport's `MessageOperations` bean, but `ModulithMessageStore` does not implement the operator
+  methods (writes would answer `NOT_SUPPORTED`), and the `sagamessages` endpoint answers 503 naming the registry
+  (detected by the store's class name). Operators use Modulith's own tools.
+- **Status**: accepted; revisit if Modulith interop gains adopters who need it.
+
+### G-023-06: A redelivery on a standby instance waits for the leader's poll
+- **Description**: the redelivery signals the local relay; on a standby the leader picks the message up on its next
+  poll (up to `saga-forge.transport.poll-interval`), as G-013-01.
+- **Status**: accepted, as G-013-01.
+
+### G-023-07: No bulk message operations
+- **Description**: one message per call; redelivering every message set aside by one outage is a loop over a listing.
+- **Status**: deferred, as G-015-05.
+
+### G-023-08: The fixture keeps only given-up commands
+- **Description**: the fixture's `messages()` lists the commands it gave up on (and what became of them), not every
+  message: it stores no log of handled events or commands. Its register is written outside any unit of work and is not
+  a rollback participant (a give-up happens after the delivering unit of work ended), unlike `KeyedMessageIds`.
+- **Status**: accepted; tasks.md T049's "rollback participant" did not apply.

@@ -122,10 +122,25 @@ CREATE TABLE IF NOT EXISTS saga_message_store (
     not_before        TIMESTAMPTZ,
     -- The process metadata the message carries (specs/019-process-metadata); '{}' when none.
     metadata          JSONB NOT NULL DEFAULT '{}'::jsonb,
+    -- The operator state (specs/023-message-operations data-model.md): when it was set aside, how the engine handled
+    -- a given-up outbox command's failure report, and the latest operator action. NULL when none.
+    set_aside_at      TIMESTAMPTZ,
+    sender_reaction   VARCHAR(16),
+    operator_action   VARCHAR(16),
+    operator_name     VARCHAR(200),
+    operator_reason   VARCHAR(2000),
+    operator_at       TIMESTAMPTZ,
     CONSTRAINT command_id_iff_command CHECK ((kind = 'COMMAND') = (command_id IS NOT NULL)),
     CONSTRAINT lease_together CHECK ((leased_by IS NULL) = (leased_until IS NULL)),
     CONSTRAINT consumed_at_iff_consumed CHECK ((status IN ('CONSUMED', 'CANCELLED')) = (consumed_at IS NOT NULL)),
-    CONSTRAINT reason_iff_set_aside CHECK ((status = 'SET_ASIDE') = (set_aside_reason IS NOT NULL))
+    CONSTRAINT reason_iff_set_aside CHECK ((status = 'SET_ASIDE') = (set_aside_reason IS NOT NULL)),
+    CONSTRAINT sender_reaction_known
+        CHECK (sender_reaction IS NULL OR sender_reaction IN ('SENDER_REACTED', 'IGNORED', 'ANNOUNCED', 'UNKNOWN')),
+    CONSTRAINT operator_action_known CHECK (operator_action IS NULL OR operator_action IN ('REDELIVERED', 'DISCARDED')),
+    CONSTRAINT operator_action_together
+        CHECK ((operator_action IS NULL) = (operator_name IS NULL)
+           AND (operator_action IS NULL) = (operator_reason IS NULL)
+           AND (operator_action IS NULL) = (operator_at IS NULL))
 );
 
 CREATE INDEX IF NOT EXISTS saga_message_store_head

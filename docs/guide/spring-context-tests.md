@@ -125,6 +125,18 @@ in a scanned package. Pass it as a source instead.
 
 Source: `saga-forge-spring-boot-test/src/test/java/io/github/gkosharovdev/sagaforge/spring/test/TestModeExpectationsTest.java`.
 
+- **Operator actions on set-aside commands.** `sagas.messages()` (also the context's `MessageOperations` bean, so the
+  `sagamessages` endpoint works) lists, redelivers and discards them:
+
+```java
+    sagas
+        .whenMessageOperator(
+            messages -> assertThat(messages.discard(id, OPERATOR).applied()).isTrue())
+        .expectCommandDiscarded(NotifyPartner.class);
+```
+
+Source: `saga-forge-spring-boot-test/src/test/java/io/github/gkosharovdev/sagaforge/spring/test/MessageOperationsTestModeTest.java`.
+
 - **Time.** `sagas.whenTimeElapses(Duration.ofHours(1))` moves the clock and runs the deadlines and scheduled commands
   that came due. Application code that injects the primary `Clock` sees the test time.
 - **Lookups.** `sagas.instance(type, associationValue)` fails when several instances match. Use
