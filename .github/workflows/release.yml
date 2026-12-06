@@ -4,9 +4,9 @@ name: Release
 # (README "Releasing"). The version comes from the tag; master stays on X.Y.Z-SNAPSHOT. The full build, container
 # suites included, runs before anything is uploaded.
 #
-# After the publish, the bump job opens a pull request against master (never a direct push) that sets the POMs to
-# X.(Y+1).0-SNAPSHOT and the Saga Forge version in the docs to X.Y.Z. Review the proposed version before merging: minor
-# by default, edit it for a patch. A tag with a qualifier (vX.Y.Z-RC1) gets no bump pull request.
+# After the publish, the bump job opens a pull request (branch chore/post-release-X.Y.Z, never a direct push to master)
+# that sets the Saga Forge version in the docs to X.Y.Z and, unless master is already on a higher snapshot (a patch
+# release), the POMs to X.(Y+1).0-SNAPSHOT. Review the proposed version before merging. A tag with a qualifier (vX.Y.Z-RC1) gets no bump pull request.
 #
 # Secrets: CENTRAL_TOKEN_USERNAME / CENTRAL_TOKEN_PASSWORD (a Central Portal user token), GPG_PRIVATE_KEY (armored)
 # and GPG_PASSPHRASE. Repository variable CENTRAL_AUTO_PUBLISH: "true" publishes a validated deployment without the
@@ -109,15 +109,24 @@ jobs:
         env:
           VERSION: ${{ needs.publish.outputs.version }}
         run: |
+          CURRENT=$(mvn -B -ntp -q help:evaluate -Dexpression=project.version -DforceStdout)
+          BASE=${CURRENT%-SNAPSHOT}
           IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
-          LINE="$MAJOR.$((MINOR + 1)).0"
-          echo "snapshot=$LINE-SNAPSHOT" >> "$GITHUB_OUTPUT"
-          echo "branch=chore/next-snapshot-$LINE" >> "$GITHUB_OUTPUT"
+          # Master already ahead of the released version (a patch release): keep its version, update only the docs.
+          if [ "$BASE" != "$VERSION" ] && [ "$(printf '%s\n%s\n' "$BASE" "$VERSION" | sort -V | tail -n 1)" = "$BASE" ]; then
+            echo "snapshot=$CURRENT" >> "$GITHUB_OUTPUT"
+            echo "bump=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "snapshot=$MAJOR.$((MINOR + 1)).0-SNAPSHOT" >> "$GITHUB_OUTPUT"
+            echo "bump=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "branch=chore/post-release-$VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Set the POMs to the next snapshot and the docs to the released version
         env:
           VERSION: ${{ needs.publish.outputs.version }}
           SNAPSHOT: ${{ steps.next.outputs.snapshot }}
+          BUMP: ${{ steps.next.outputs.bump }}
           BRANCH: ${{ steps.next.outputs.branch }}
         run: |
           if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
@@ -125,7 +134,9 @@ jobs:
             exit 1
           fi
           git switch -c "$BRANCH"
-          mvn -B -ntp versions:set -DnewVersion="$SNAPSHOT" -DgenerateBackupPoms=false -DprocessAllModules=true
+          if [ "$BUMP" = "true" ]; then
+            mvn -B -ntp versions:set -DnewVersion="$SNAPSHOT" -DgenerateBackupPoms=false -DprocessAllModules=true
+          fi
           .github/scripts/set-docs-version.sh "$VERSION"
           docs/guide/build-llms-full.sh
 
@@ -134,6 +145,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.publish.outputs.version }}
           SNAPSHOT: ${{ steps.next.outputs.snapshot }}
+          BUMP: ${{ steps.next.outputs.bump }}
           BRANCH: ${{ steps.next.outputs.branch }}
         run: |
           if git diff --quiet; then
@@ -142,15 +154,24 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "Start $SNAPSHOT after v$VERSION"
+          if [ "$BUMP" = "true" ]; then
+            TITLE="Start $SNAPSHOT after v$VERSION"
+            POMS="- POMs: \`$SNAPSHOT\` (\`mvn versions:set\`, all modules)"
+          else
+            TITLE="Point the docs at v$VERSION"
+            POMS="- POMs: unchanged, master is already on \`$SNAPSHOT\`"
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "$TITLE"
           git push origin "$BRANCH"
           gh pr create --base master --head "$BRANCH" \
-            --title "Start $SNAPSHOT after v$VERSION" \
+            --title "$TITLE" \
             --body "Opened by the Release workflow after v$VERSION was published.
 
-          - POMs: \`$SNAPSHOT\` (\`mvn versions:set\`, all modules)
+          $POMS
           - Docs: the Saga Forge version in the dependency snippets and \"Saga Forge N.N.N\" mentions set to \`$VERSION\`, \`llms-full.txt\` regenerated
 
-          The next version defaults to a minor bump. For a patch line, change it before merging:
-          \`mvn versions:set -DnewVersion=X.Y.(Z+1)-SNAPSHOT -DgenerateBackupPoms=false -DprocessAllModules=true\`."
+          The next version is a minor bump unless master is already ahead of the released version. To change it before merging:
+          \`mvn versions:set -DnewVersion=X.Y.Z-SNAPSHOT -DgenerateBackupPoms=false -DprocessAllModules=true\`."
           gh workflow run ci.yml --ref "$BRANCH"
