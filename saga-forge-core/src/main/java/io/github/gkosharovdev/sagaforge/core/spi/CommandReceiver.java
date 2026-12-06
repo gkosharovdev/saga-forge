@@ -1,5 +1,6 @@
 package io.github.gkosharovdev.sagaforge.core.spi;
 
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -77,5 +78,30 @@ public interface CommandReceiver {
   default void receiveFailure(CommandFailure failure, Consumer<LocalTransaction> inTransaction) {
     throw new UnsupportedOperationException(
         getClass().getName() + " does not receive command failures");
+  }
+
+  /**
+   * Reports a given-up outbox command like {@link #receiveFailure(CommandFailure, Consumer)}, with
+   * the same obligations and guarantees, and passes the transport, with the transaction, how the
+   * report was handled ({@code specs/023-message-operations}
+   * contracts/command-failure-reaction.md): {@link CommandFailureReaction#SENDER_REACTED} if the
+   * sending instance compensated or recorded a failed compensation because of it, {@link
+   * CommandFailureReaction#IGNORED} if a saga-scoped report changed nothing, {@link
+   * CommandFailureReaction#ANNOUNCED} for a command no saga sent. The transport stores it with the
+   * set-aside message.
+   *
+   * <p>This default calls {@link #receiveFailure(CommandFailure, Consumer)}, passing {@link
+   * CommandFailureReaction#UNKNOWN}.
+   *
+   * @param failure the report; must not be {@code null}
+   * @param inTransaction called once with the reaction's transaction and the reaction; must not be
+   *     {@code null}
+   */
+  default void receiveFailure(
+      CommandFailure failure, BiConsumer<LocalTransaction, CommandFailureReaction> inTransaction) {
+    if (inTransaction == null) {
+      throw new IllegalArgumentException("inTransaction must not be null");
+    }
+    receiveFailure(failure, tx -> inTransaction.accept(tx, CommandFailureReaction.UNKNOWN));
   }
 }

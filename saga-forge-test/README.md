@@ -220,6 +220,29 @@ fixture
   thread: with `enabled`, every `whenTimeElapses`, `whenTimeReaches` and `givenTimeElapses` runs one sweep after
   moving the clock; otherwise call `operations().recover()`.
 
+## Set-aside commands: redeliver and discard
+
+The fixture keeps every outbox command it gave up on, as a relay keeps it in its message store. `fixture.messages()`
+is the transport-agnostic `MessageOperations`: `list`, `find`, `redeliver` and `discard`, decided by the rules the
+message stores apply. A message's id is its command id's value. A saga-scoped command whose saga reacted (it
+compensated, or recorded a failed compensation) is refused with `SENDER_REACTED`; a command sent outside any saga, or
+one whose saga ignored the report, can be redelivered. `whenMessageOperator(...)` runs an operator action and returns
+expectations over what it caused: a redelivered command is delivered before the call returns, with a fresh attempt
+count (from `MessageOperationsFixtureTest`):
+
+```java
+attached
+    .fixture()
+    .whenMessageOperator(messages -> assertThat(messages.discard(id, ALICE).applied()).isTrue())
+    .expectCommandDiscarded(SendWelcome.class)
+    .expectNoCommandSetAside();
+```
+
+- `expectCommandDiscarded(type)` checks that an operator discarded a command of that type since the fixture was
+  created or reset. A redelivery that fails again shows as `expectCommandSetAside(...)`.
+- Only given-up commands are kept, so listings show those (set aside, redelivered and then consumed or set aside
+  again, or discarded); `reset()` forgets them.
+
 ## Sagas and handlers that need collaborators
 
 Pass instances or factories, built by hand or taken from a Spring context; the fixture itself knows nothing about

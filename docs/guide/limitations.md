@@ -45,6 +45,14 @@ Further constraints of the model:
   and key, the step's send is a repeat, so the stored command carries no saga and its failure does not compensate
   that saga (G-021-06).
 
+- **Set-aside messages** (see [Operations](operations.md#redeliver-or-discard-a-set-aside-message)): a saga's
+  command set aside before 0.8.0 has no recorded sender reaction and cannot be redelivered, only discarded (G-023-01).
+  Only the latest operator action is kept with a message; earlier ones are in the logs (G-023-02). A discarded keyed
+  command holds its key until the retention sweep removes it (G-023-03). Under Spring Modulith interop the messages
+  live in Modulith's registry and the `sagamessages` endpoint answers 503 (G-023-05). A redelivery made on a standby
+  instance waits for the leader's next poll (G-023-06). Messages are redelivered or discarded one at a time
+  (G-023-07).
+
 - **jMolecules domains** (see [Vocabularies](vocabularies.md)): an outbox command still needs Saga Forge's
   `@Command(delivery = OUTBOX)` beside jMolecules' `@Command` (G-016-01); a fixture test sees no Spring-published
   events, so a Spring Data aggregate's `@DomainEvents` need an event source registered in the test (G-016-02); a

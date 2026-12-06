@@ -86,7 +86,8 @@ public final class InMemoryTransport {
             FailureClassifiers.of(builder.failureClassifiers));
     this.dispatcher = new TransportDispatcher(relay);
     this.outbox = new TransportOutbox(relay);
-    this.queries = new MessageStoreQueries(builder.messageStore, relay, builder.clock);
+    this.queries =
+        new MessageStoreQueries(builder.messageStore, relay, builder.clock, instrumentation);
   }
 
   /**

@@ -2,7 +2,29 @@
 
 All notable changes to Saga Forge. Versions follow the `vX.Y.Z` release tags.
 
-## 0.7.0 (unreleased)
+## 0.8.0 (unreleased)
+
+### Added
+
+- **Message operations** (`specs/023-message-operations`). Operators list, redeliver and discard set-aside messages
+  without SQL, with who and why recorded on the message. `core.operations.MessageOperations` (`list` with
+  `MessageListing` and a keyset `MessageCursor`, `find`, `redeliver`, `discard`, each write taking an `OperatorRequest`
+  and returning `MessageOperationResult`); the in-memory transport's `MessageStoreQueries` implements it, wakes the
+  relay on a redelivery, logs `saga.transport.message.redelivered`/`.discarded` and counts
+  `saga_forge.message.operations`. A saga's command whose saga already reacted to its failure (compensated, or
+  recorded a failed compensation) is never redelivered: the runtime tells the transport how it handled each report
+  (`CommandFailureReaction`, through the new `CommandReceiver.receiveFailure` overload), stored with the set-aside. A
+  discarded message is `CANCELLED`, never delivered, and its keyed id is not reused while retained. The starter's
+  `sagamessages` Actuator endpoint (writes behind `management.endpoint.sagamessages.access=unrestricted`, 503 under
+  Spring Modulith interop); the fixture's `messages()`, `whenMessageOperator(...)` and `expectCommandDiscarded(...)`,
+  also in Spring test mode. Postgres V8 adds six columns to `saga_message_store` (`schema-upgrade-023.sql`).
+
+### Deprecated
+
+- `MessageStoreQueries.redeliver(String)`: use `redeliver(String, OperatorRequest)`, which records the operator and
+  refuses a command whose saga reacted.
+
+## 0.7.0
 
 ### Added
 

@@ -18,6 +18,7 @@ import io.github.gkosharovdev.sagaforge.core.scanner.ValidationReport;
 import io.github.gkosharovdev.sagaforge.core.spi.AggregateEventSource;
 import io.github.gkosharovdev.sagaforge.core.spi.AggregateResolver;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandFailure;
+import io.github.gkosharovdev.sagaforge.core.spi.CommandFailureReaction;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandInterceptor;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandReceiver;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDelivery;
@@ -55,6 +56,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -151,6 +153,13 @@ public final class SagaRuntime implements EventReceiver {
         @Override
         public void receiveFailure(
             CommandFailure failure, Consumer<LocalTransaction> inTransaction) {
+          started().receiveCommandFailure(failure, inTransaction);
+        }
+
+        @Override
+        public void receiveFailure(
+            CommandFailure failure,
+            BiConsumer<LocalTransaction, CommandFailureReaction> inTransaction) {
           started().receiveCommandFailure(failure, inTransaction);
         }
       };

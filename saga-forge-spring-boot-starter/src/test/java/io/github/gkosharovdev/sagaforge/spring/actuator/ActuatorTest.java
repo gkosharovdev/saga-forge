@@ -367,7 +367,7 @@ class ActuatorTest {
                 .view())
         .containsExactly(
             Map.entry("mode", "migrate"),
-            Map.entry("version", "V7 (failure causes)"),
+            Map.entry("version", "V8 (message operations)"),
             Map.entry("check", "PASSED"),
             Map.entry("failures", 0),
             Map.entry("warnings", 1));

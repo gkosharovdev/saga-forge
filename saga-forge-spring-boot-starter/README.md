@@ -292,6 +292,29 @@ first unit of work never committed) is reported in the log (`saga.recovery.start
 the instance under its lock. `report` is the default because a start ended `FAILED` no longer blocks its start event,
 so a redelivery would start a second saga; a redelivered start event adopts a stranded `CREATED` instance instead.
 
+### Set-aside messages: the `sagamessages` endpoint
+
+With Actuator and the in-memory transport the starter registers the transport's `MessageOperations` as a bean and the
+`sagamessages` endpoint over it, with the `sagas` endpoint's access model:
+
+```properties
+management.endpoints.web.exposure.include=health,sagaforge,sagas,sagamessages
+# writes, behind Spring Security with an operator role
+management.endpoint.sagamessages.access=unrestricted
+```
+
+- `GET /actuator/sagamessages?status=SET_ASIDE&kind=COMMAND&payloadType=…&sagaType=…&sagaId=…&orderingKey=…&limit=50&cursor=…`
+  lists messages in append order (`status` defaults to `SET_ASIDE`, `limit` 1 to 500) with the `next` cursor; payloads
+  are left out. A bad parameter is a 400.
+- `GET /actuator/sagamessages/{messageId}` shows one message with its payload; 404 if unknown.
+- `POST /actuator/sagamessages/{messageId}/{action}` with `{"reason": "…"}`, `action` `redeliver` or `discard`, by the
+  authenticated principal: 401 without one, 400 for a blank reason or an unknown action, 404 for an unknown message,
+  409 with the reason (`WRONG_STATUS`, `SENDER_REACTED`, `SENDER_REACTION_UNKNOWN`), the status and the `sagaId` when
+  the action does not apply. A saga's command whose saga already reacted to its failure is never redelivered.
+
+Without a transport, or under Spring Modulith interop (the messages live in Modulith's event publication registry), the
+endpoint answers 503. An application `MessageOperations` bean replaces the transport's.
+
 ### Running several instances
 
 Run as many instances of the application as you like over one Postgres database: nothing to configure. Each

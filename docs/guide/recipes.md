@@ -397,6 +397,11 @@ Source: `saga-forge-transport-inmemory/src/test/java/io/github/gkosharovdev/saga
 With `CardService` throwing `CardDeclined`, `ChargeCard` is handled once, `BillingSaga` ends `COMPENSATED` and its
 `SagaCompensated` names `ChargeCard` and `onInvoiceIssued`.
 
+A set-aside message waits for an operator. Once the cause is fixed, redeliver it, or discard it so it is never
+delivered (see [Operations](operations.md#redeliver-or-discard-a-set-aside-message)). `ChargeCard` here cannot be
+redelivered: `BillingSaga` already compensated for it, so the operator discards it. A command sent outside a saga, or
+one whose saga ignored the report, can be redelivered.
+
 ## 5. Bounded-context modules in one Spring Boot monolith
 
 **Problem**: one Spring Boot application, one Java package (module) per bounded context, integrated through events

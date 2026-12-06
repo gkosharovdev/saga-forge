@@ -50,6 +50,9 @@ startup error → fix: https://github.com/gkosharovdev/saga-forge/blob/master/do
   resume a failed compensation, compensate, or mark `FAILED`/`COMPENSATION_FAILED` resolved (no retry of a failed
   step). Compensations may run again on a resume, so they pass `CommandId` on. Recovery sweeps
   (`saga-forge.recovery.*`) resume stalled compensations and report abandoned starts.
+- Set-aside messages are handled through `MessageOperations` (the `sagamessages` Actuator endpoint, `fixture.messages()`
+  in tests): redeliver once the cause is fixed, or discard. A saga's command whose saga already compensated for it is
+  never redelivered (`SENDER_REACTED`); discard it. Never edit `saga_message_store` rows by hand.
 - With `saga-forge-jmolecules`, jMolecules markers (`AggregateRoot`, `DomainEvent`, `@Command`, `@CommandHandler`)
   replace the domain annotations; links are `Association`/`@Association`/`Identifier` members, never plain `String`s.
   An aggregate that holds its events gets an `AggregateEventSource` bean that returns and clears them.

@@ -1,5 +1,9 @@
 package io.github.gkosharovdev.sagaforge.transport.inmemory.support;
 
+import io.github.gkosharovdev.sagaforge.core.operations.MessageOperationResult;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageRejection;
+import io.github.gkosharovdev.sagaforge.core.operations.OperatorAction;
+import io.github.gkosharovdev.sagaforge.core.spi.CommandFailureReaction;
 import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
 import io.github.gkosharovdev.sagaforge.core.spi.store.DeliveryFailure;
 import io.github.gkosharovdev.sagaforge.core.spi.store.DuplicateMessageException;
@@ -255,18 +259,7 @@ public final class InMemoryMessageStore implements MessageStore {
     injected(Operation.SET_ASIDE);
     synchronized (this) {
       StoredMessage message = holder(consumerId, messageId);
-      messages.put(
-          messageId,
-          with(
-              message,
-              MessageStatus.SET_ASIDE,
-              message.attempts(),
-              message.nextAttemptAt(),
-              failure,
-              null,
-              null,
-              null,
-              reason));
+      messages.put(messageId, setAsideNow(message, failure, reason, null));
     }
   }
 
@@ -277,6 +270,17 @@ public final class InMemoryMessageStore implements MessageStore {
       String messageId,
       DeliveryFailure failure,
       String reason) {
+    setAside(tx, consumerId, messageId, failure, reason, null);
+  }
+
+  @Override
+  public void setAside(
+      LocalTransaction tx,
+      String consumerId,
+      String messageId,
+      DeliveryFailure failure,
+      String reason,
+      CommandFailureReaction reaction) {
     injected(Operation.SET_ASIDE);
     synchronized (this) {
       holder(consumerId, messageId);
@@ -286,18 +290,7 @@ public final class InMemoryMessageStore implements MessageStore {
             () -> {
               synchronized (this) {
                 StoredMessage message = holder(consumerId, messageId);
-                messages.put(
-                    messageId,
-                    with(
-                        message,
-                        MessageStatus.SET_ASIDE,
-                        message.attempts(),
-                        message.nextAttemptAt(),
-                        failure,
-                        null,
-                        null,
-                        null,
-                        reason));
+                messages.put(messageId, setAsideNow(message, failure, reason, reaction));
               }
             });
   }
@@ -382,9 +375,12 @@ public final class InMemoryMessageStore implements MessageStore {
     return Set.copyOf(skipped);
   }
 
-  /** A cancelled message was never handled: its id is free for a new append (SF-26). */
+  /**
+   * A cancelled message was never handled: its id is free for a new append (SF-26), unless an
+   * operator discarded it (023): a discarded keyed command is never revived.
+   */
   private static boolean keepsId(StoredMessage stored) {
-    return stored != null && stored.status() != MessageStatus.CANCELLED;
+    return stored != null && (stored.status() != MessageStatus.CANCELLED || stored.isDiscarded());
   }
 
   /**
@@ -493,6 +489,55 @@ public final class InMemoryMessageStore implements MessageStore {
             null,
             null));
     return true;
+  }
+
+  @Override
+  public synchronized Optional<StoredMessage> find(String messageId) {
+    return Optional.ofNullable(messages.get(messageId));
+  }
+
+  @Override
+  public synchronized MessageOperationResult redeliver(
+      String messageId, OperatorAction action, Instant now) {
+    requireOperatorArguments(messageId, action, now);
+    StoredMessage message = messages.get(messageId);
+    if (message == null) {
+      return MessageOperationResult.NotApplied.of(MessageRejection.NOT_FOUND);
+    }
+    Optional<MessageOperationResult.NotApplied> refused = message.redeliveryRefusal();
+    if (refused.isPresent()) {
+      return refused.get();
+    }
+    StoredMessage redelivered = message.redelivered(action, now);
+    messages.put(messageId, redelivered);
+    return new MessageOperationResult.Applied(redelivered.withoutPayload());
+  }
+
+  @Override
+  public synchronized MessageOperationResult discard(
+      String messageId, OperatorAction action, Instant now) {
+    requireOperatorArguments(messageId, action, now);
+    StoredMessage message = messages.get(messageId);
+    if (message == null) {
+      return MessageOperationResult.NotApplied.of(MessageRejection.NOT_FOUND);
+    }
+    Optional<MessageOperationResult.NotApplied> refused = message.discardRefusal();
+    if (refused.isPresent()) {
+      return refused.get();
+    }
+    StoredMessage discarded = message.discarded(action, now);
+    messages.put(messageId, discarded);
+    return new MessageOperationResult.Applied(discarded.withoutPayload());
+  }
+
+  private static void requireOperatorArguments(
+      String messageId, OperatorAction action, Instant now) {
+    if (messageId == null || messageId.isBlank()) {
+      throw new IllegalArgumentException("messageId must not be blank");
+    }
+    if (action == null || now == null) {
+      throw new IllegalArgumentException("action and now must not be null");
+    }
   }
 
   @Override
@@ -657,26 +702,53 @@ public final class InMemoryMessageStore implements MessageStore {
       Instant consumedAt,
       String reason) {
     return new StoredMessage(
-        m.position(),
-        m.messageId(),
-        m.kind(),
-        m.payloadType(),
-        m.payload(),
-        m.commandId(),
-        m.orderingKey(),
-        m.sourceSagaType(),
-        m.sourceSagaId(),
-        m.recordedAt(),
-        status,
-        attempts,
-        nextAttemptAt,
-        lastFailure,
-        leasedBy,
-        leasedUntil,
-        consumedAt,
-        reason,
-        m.externalRef(),
-        m.traceContext(),
-        m.metadata());
+            m.position(),
+            m.messageId(),
+            m.kind(),
+            m.payloadType(),
+            m.payload(),
+            m.commandId(),
+            m.orderingKey(),
+            m.sourceSagaType(),
+            m.sourceSagaId(),
+            m.recordedAt(),
+            status,
+            attempts,
+            nextAttemptAt,
+            lastFailure,
+            leasedBy,
+            leasedUntil,
+            consumedAt,
+            reason,
+            m.externalRef(),
+            m.traceContext(),
+            m.metadata())
+        .withOperatorState(
+            status == MessageStatus.SET_ASIDE ? m.setAsideAt() : null,
+            m.senderReaction(),
+            m.operatorAction());
+  }
+
+  private static StoredMessage setAsideNow(
+      StoredMessage message,
+      DeliveryFailure failure,
+      String reason,
+      CommandFailureReaction reaction) {
+    StoredMessage aside =
+        with(
+            message,
+            MessageStatus.SET_ASIDE,
+            message.attempts(),
+            message.nextAttemptAt(),
+            failure,
+            null,
+            null,
+            null,
+            reason);
+    CommandFailureReaction kept =
+        message.senderReaction() == CommandFailureReaction.SENDER_REACTED || reaction == null
+            ? message.senderReaction()
+            : reaction;
+    return aside.withOperatorState(failure.at(), kept, message.operatorAction());
   }
 }

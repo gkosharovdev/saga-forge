@@ -1,10 +1,14 @@
 package io.github.gkosharovdev.sagaforge.core.spi.store;
 
+import io.github.gkosharovdev.sagaforge.core.operations.MessageOperationResult;
+import io.github.gkosharovdev.sagaforge.core.operations.OperatorAction;
+import io.github.gkosharovdev.sagaforge.core.spi.CommandFailureReaction;
 import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -111,6 +115,26 @@ public interface MessageStore {
         getClass().getName() + " cannot set a message aside in a transaction");
   }
 
+  /**
+   * Sets the message aside in {@code tx}, like {@link #setAside(LocalTransaction, String, String,
+   * DeliveryFailure, String)}, and also stores when ({@code failure.at()}) and the engine's {@code
+   * reaction} to the failure report ({@code specs/023-message-operations}
+   * contracts/message-store-spi.md). A stored {@link CommandFailureReaction#SENDER_REACTED} is
+   * never replaced.
+   *
+   * <p>This default calls the 012 method and drops the reaction, which then reads back as {@code
+   * null}: an operator cannot redeliver a saga-scoped command set aside that way.
+   */
+  default void setAside(
+      LocalTransaction tx,
+      String consumerId,
+      String messageId,
+      DeliveryFailure failure,
+      String reason,
+      CommandFailureReaction reaction) {
+    setAside(tx, consumerId, messageId, failure, reason);
+  }
+
   /** Releases every lease {@code consumerId} holds, leaving the messages unconsumed (shutdown). */
   void release(String consumerId);
 
@@ -126,6 +150,60 @@ public interface MessageStore {
    * @return {@code false} if no such message is set aside
    */
   boolean redeliver(String messageId, Instant now);
+
+  /**
+   * One message by id with its payload, for an operator ({@code specs/023-message-operations}): a
+   * payload that cannot be decoded is carried as its stored text (a {@code String}) instead.
+   *
+   * <p>This default throws {@link UnsupportedOperationException}.
+   *
+   * @param messageId the message; non-blank
+   * @return the message, or empty if no message has the id
+   */
+  default Optional<StoredMessage> find(String messageId) {
+    throw new UnsupportedOperationException(
+        getClass().getName() + " does not support finding a message by id");
+  }
+
+  /**
+   * An operator's redelivery ({@code specs/023-message-operations} contracts/message-store-spi.md):
+   * in one transaction of its own, holding the message while it decides, makes a {@link
+   * MessageStatus#SET_ASIDE} message unconsumed with no attempts, due at {@code now}, keeping its
+   * last failure and sender reaction, and stores {@code action}. A saga-scoped command applies only
+   * if its stored reaction is {@link CommandFailureReaction#IGNORED} or {@link
+   * CommandFailureReaction#ANNOUNCED}. Of concurrent writes on one message at most one applies.
+   *
+   * <p>This default throws {@link UnsupportedOperationException}.
+   *
+   * @param messageId the message; non-blank
+   * @param action the operator's action, kind {@code REDELIVERED}; non-null
+   * @param now the due time
+   * @return {@code Applied} with the message as written (without payload), or {@code NotApplied}
+   *     naming why
+   */
+  default MessageOperationResult redeliver(String messageId, OperatorAction action, Instant now) {
+    throw new UnsupportedOperationException(
+        getClass().getName() + " does not support operator redelivery");
+  }
+
+  /**
+   * An operator's discard (023): in one transaction of its own, holding the message, makes a {@link
+   * MessageStatus#SET_ASIDE} message {@link MessageStatus#CANCELLED} at {@code now} and stores
+   * {@code action}. A discarded message is never leased, and an append or {@link #appendIfAbsent}
+   * with its id skips it until retention removes it.
+   *
+   * <p>This default throws {@link UnsupportedOperationException}.
+   *
+   * @param messageId the message; non-blank
+   * @param action the operator's action, kind {@code DISCARDED}; non-null
+   * @param now the cancellation time
+   * @return {@code Applied} or {@code NotApplied}, as for {@link #redeliver(String, OperatorAction,
+   *     Instant)}
+   */
+  default MessageOperationResult discard(String messageId, OperatorAction action, Instant now) {
+    throw new UnsupportedOperationException(
+        getClass().getName() + " does not support operator discard");
+  }
 
   /**
    * Deletes at most {@code batchSize} {@link MessageStatus#CONSUMED} messages consumed before

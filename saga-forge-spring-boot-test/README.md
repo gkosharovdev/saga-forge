@@ -42,6 +42,7 @@ No property switches the test mode on. Use one of:
 | `TransactionBoundary` | joins the context's `PlatformTransactionManager`; an in-memory one is added only when the application has none |
 | `Clock` | a `@Primary` `FixtureClock`, starting at `FixtureClock.DEFAULT_START` |
 | `SagaFixture` | a bean: expectations over the running context |
+| `MessageOperations` | the fixture's `messages()`, so the `sagamessages` endpoint lists, redelivers and discards given-up commands |
 | `MessageStore`, `InMemoryTransport`, Postgres storage, `SchemaInitializer`, the `sagaforge` endpoint | absent |
 
 Everything else is the starter's, unchanged: model collection and validation, the host SPIs over Spring beans, the

@@ -6,6 +6,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
 import io.github.gkosharovdev.sagaforge.core.command.IdempotencyKey;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageOperationResult;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageRejection;
+import io.github.gkosharovdev.sagaforge.core.operations.OperatorAction;
+import io.github.gkosharovdev.sagaforge.core.operations.OperatorActionKind;
+import io.github.gkosharovdev.sagaforge.core.spi.CommandFailureReaction;
 import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
 import io.github.gkosharovdev.sagaforge.core.spi.TransactionBoundary;
 import io.github.gkosharovdev.sagaforge.core.spi.store.DeliveryFailure;
@@ -1131,5 +1136,221 @@ public abstract class MessageStoreContract {
     tx.rollback();
 
     assertThat(leaseIds("c", first)).containsExactly(idOf("k"));
+  }
+
+  // --- 023: operator writes (contracts/message-store-spi.md) ---
+
+  private static final Instant LATER = T0.plusSeconds(60);
+
+  private static OperatorAction action(OperatorActionKind kind) {
+    return new OperatorAction(kind, "alice", "fixed downstream", LATER);
+  }
+
+  /** Leases {@code messageId} and sets it aside in a transaction with {@code reaction}. */
+  private void setAsideWith(String messageId, CommandFailureReaction reaction) {
+    lease("c", T0, 100);
+    DeliveryFailure failure = new DeliveryFailure("x.Boom", "boom", T0.plusSeconds(1));
+    inTransaction(tx -> log().setAside(tx, "c", messageId, failure, "MAX_ATTEMPTS", reaction));
+  }
+
+  private StoredMessage only(String messageId) {
+    return log().find(messageId).orElseThrow();
+  }
+
+  @Test
+  @DisplayName("023 M1: a set-aside records when and the sender's reaction")
+  void setAsideRecordsReaction() {
+    appendCommitted(command("s-9"));
+    String id = command("s-9").messageId();
+
+    setAsideWith(id, CommandFailureReaction.IGNORED);
+
+    StoredMessage aside = only(id);
+    assertThat(aside.status()).isEqualTo(MessageStatus.SET_ASIDE);
+    assertThat(aside.setAsideAt()).isEqualTo(T0.plusSeconds(1));
+    assertThat(aside.senderReaction()).isEqualTo(CommandFailureReaction.IGNORED);
+    assertThat(aside.operatorAction()).isNull();
+  }
+
+  @Test
+  @DisplayName("023 M2: find returns the message with its payload; an unknown id is empty")
+  void findOne() {
+    appendCommitted(event("a", "k"));
+
+    assertThat(only("a").payload()).isEqualTo(new Paid("o-a", 10));
+    assertThat(log().find("missing")).isEmpty();
+  }
+
+  @Test
+  @DisplayName("023 M3: queries filter by kind and page after a position")
+  void queryKindAndCursor() {
+    appendCommitted(event("a", "k1"), command("s-1"), event("b", "k2"));
+
+    List<StoredMessage> events =
+        log().query(MessageQuery.builder().kind(MessageKind.EVENT).build());
+    assertThat(events).extracting(StoredMessage::messageId).containsExactly("a", "b");
+
+    long first = events.get(0).position();
+    assertThat(log().query(MessageQuery.builder().afterPosition(first).build()))
+        .extracting(StoredMessage::messageId)
+        .containsExactly(command("s-1").messageId(), "b");
+  }
+
+  @Test
+  @DisplayName("023 M4: redelivering a set-aside event makes it leasable now, operator recorded")
+  void redeliverEvent() {
+    appendCommitted(event("a", "k"));
+    lease("c", T0, 10);
+    log().setAside("c", "a", new DeliveryFailure("x.Boom", "boom", T0), "MAX_ATTEMPTS");
+
+    MessageOperationResult result =
+        log().redeliver("a", action(OperatorActionKind.REDELIVERED), LATER);
+
+    assertThat(result).isInstanceOf(MessageOperationResult.Applied.class);
+    StoredMessage after = only("a");
+    assertThat(after.status()).isEqualTo(MessageStatus.UNCONSUMED);
+    assertThat(after.attempts()).isZero();
+    assertThat(after.setAsideAt()).isNull();
+    assertThat(after.setAsideReason()).isNull();
+    assertThat(after.lastFailure()).isNotNull();
+    assertThat(after.operatorAction()).isEqualTo(action(OperatorActionKind.REDELIVERED));
+    assertThat(leaseIds("c2", LATER)).containsExactly("a");
+  }
+
+  @Test
+  @DisplayName("023 M5: a saga-scoped command whose sender reacted is not redelivered")
+  void redeliverRefusedAfterReaction() {
+    appendCommitted(command("s-9"));
+    String id = command("s-9").messageId();
+    setAsideWith(id, CommandFailureReaction.SENDER_REACTED);
+
+    MessageOperationResult result =
+        log().redeliver(id, action(OperatorActionKind.REDELIVERED), LATER);
+
+    assertThat(result)
+        .isEqualTo(
+            new MessageOperationResult.NotApplied(
+                MessageRejection.SENDER_REACTED, MessageStatus.SET_ASIDE, "s-9"));
+    assertThat(only(id).status()).isEqualTo(MessageStatus.SET_ASIDE);
+    assertThat(only(id).operatorAction()).isNull();
+  }
+
+  @Test
+  @DisplayName("023 M6: a saga-scoped command with no recorded reaction is not redelivered")
+  void redeliverRefusedWhenUnknown() {
+    appendCommitted(command("s-9"));
+    String id = command("s-9").messageId();
+    lease("c", T0, 10);
+    log().setAside("c", id, new DeliveryFailure("x.Boom", "boom", T0), "MAX_ATTEMPTS");
+
+    assertThat(log().redeliver(id, action(OperatorActionKind.REDELIVERED), LATER))
+        .isEqualTo(
+            new MessageOperationResult.NotApplied(
+                MessageRejection.SENDER_REACTION_UNKNOWN, MessageStatus.SET_ASIDE, "s-9"));
+  }
+
+  @Test
+  @DisplayName("023 M7: an ignored saga-scoped report and an announced command are redelivered")
+  void redeliverAllowedWithoutReaction() {
+    appendCommitted(command("s-9"));
+    appendIfAbsentCommitted(keyedCommand("k"));
+    String sagaScoped = command("s-9").messageId();
+    setAsideWith(sagaScoped, CommandFailureReaction.IGNORED);
+    inTransaction(
+        tx ->
+            log()
+                .setAside(
+                    tx,
+                    "c",
+                    idOf("k"),
+                    new DeliveryFailure("x.Boom", "boom", T0),
+                    "FINAL_FAILURE",
+                    CommandFailureReaction.ANNOUNCED));
+
+    assertThat(log().redeliver(sagaScoped, action(OperatorActionKind.REDELIVERED), LATER).applied())
+        .isTrue();
+    assertThat(log().redeliver(idOf("k"), action(OperatorActionKind.REDELIVERED), LATER).applied())
+        .isTrue();
+    assertThat(only(sagaScoped).senderReaction()).isEqualTo(CommandFailureReaction.IGNORED);
+  }
+
+  @Test
+  @DisplayName("023 M8: a message that is not set aside, or unknown, is not touched")
+  void operatorWrongStatus() {
+    appendCommitted(event("a", "k"));
+
+    assertThat(log().redeliver("a", action(OperatorActionKind.REDELIVERED), LATER))
+        .isEqualTo(MessageOperationResult.NotApplied.wrongStatus(MessageStatus.UNCONSUMED));
+    assertThat(log().discard("a", action(OperatorActionKind.DISCARDED), LATER))
+        .isEqualTo(MessageOperationResult.NotApplied.wrongStatus(MessageStatus.UNCONSUMED));
+    assertThat(log().discard("missing", action(OperatorActionKind.DISCARDED), LATER))
+        .isEqualTo(MessageOperationResult.NotApplied.of(MessageRejection.NOT_FOUND));
+    assertThat(only("a").operatorAction()).isNull();
+  }
+
+  @Test
+  @DisplayName("023 M9: a discarded message is cancelled, recorded and never leased")
+  void discard() {
+    appendCommitted(command("s-9"));
+    String id = command("s-9").messageId();
+    setAsideWith(id, CommandFailureReaction.SENDER_REACTED);
+
+    assertThat(log().discard(id, action(OperatorActionKind.DISCARDED), LATER).applied()).isTrue();
+
+    StoredMessage after = only(id);
+    assertThat(after.status()).isEqualTo(MessageStatus.CANCELLED);
+    assertThat(after.isDiscarded()).isTrue();
+    assertThat(after.consumedAt()).isEqualTo(LATER);
+    assertThat(after.operatorAction()).isEqualTo(action(OperatorActionKind.DISCARDED));
+    assertThat(leaseIds("c2", LATER.plusSeconds(1))).isEmpty();
+    assertThat(log().discard(id, action(OperatorActionKind.DISCARDED), LATER))
+        .isEqualTo(MessageOperationResult.NotApplied.wrongStatus(MessageStatus.CANCELLED));
+  }
+
+  @Test
+  @DisplayName("023 M10: a discarded keyed id is not revived by a keyed append")
+  void discardedKeyedIdStays() {
+    appendIfAbsentCommitted(keyedCommand("k"));
+    setAsideWith(idOf("k"), CommandFailureReaction.ANNOUNCED);
+    log().discard(idOf("k"), action(OperatorActionKind.DISCARDED), LATER);
+
+    assertThat(appendIfAbsentCommitted(keyedCommand("k"))).containsExactly(idOf("k"));
+    assertThat(only(idOf("k")).status()).isEqualTo(MessageStatus.CANCELLED);
+  }
+
+  @Test
+  @DisplayName("023 M11: retention removes a discarded message")
+  void purgeDiscarded() {
+    appendCommitted(event("a", "k"));
+    lease("c", T0, 10);
+    log().setAside("c", "a", new DeliveryFailure("x.Boom", "boom", T0), "MAX_ATTEMPTS");
+    log().discard("a", action(OperatorActionKind.DISCARDED), LATER);
+
+    assertThat(log().purgeConsumed(LATER.plusSeconds(1), 10)).isEqualTo(1);
+    assertThat(log().find("a")).isEmpty();
+  }
+
+  @Test
+  @DisplayName("023 M12: a later set-aside never replaces a stored SENDER_REACTED")
+  void reactionNotDowngraded() {
+    appendCommitted(command("s-9"));
+    String id = command("s-9").messageId();
+    setAsideWith(id, CommandFailureReaction.SENDER_REACTED);
+    log().redeliver(id, T0.plusSeconds(2)); // the 007 redelivery, which checks nothing
+
+    lease("c", T0.plusSeconds(3), 10);
+    inTransaction(
+        tx ->
+            log()
+                .setAside(
+                    tx,
+                    "c",
+                    id,
+                    new DeliveryFailure("x.Boom", "boom", T0.plusSeconds(4)),
+                    "MAX_ATTEMPTS",
+                    CommandFailureReaction.IGNORED));
+
+    assertThat(only(id).senderReaction()).isEqualTo(CommandFailureReaction.SENDER_REACTED);
+    assertThat(only(id).setAsideAt()).isEqualTo(T0.plusSeconds(4));
   }
 }

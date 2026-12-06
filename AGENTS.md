@@ -349,6 +349,28 @@
 - With 022 (failure policy for outbox commands) the whole build, container suites included (`mvn -Pcontainer-tests
   verify`), passed on 2026-12-05 (2,698 tests, 0 failures; 8 skipped, as with 021); the release build `-P release` with
   Javadoc also passes.
+- Implemented and tested, including container suites, added by `specs/023-message-operations` (closes G-ADOPT-16):
+  message operations. Core gains `core.operations.MessageOperations` (`list(MessageListing)` with a keyset
+  `MessageCursor` → `MessagePage`, `find`, `redeliver`, `discard`; writes take an `OperatorRequest` and return
+  `MessageOperationResult.Applied`/`NotApplied` with a `MessageRejection`: `NOT_FOUND`, `WRONG_STATUS`,
+  `SENDER_REACTED`, `SENDER_REACTION_UNKNOWN`, `NOT_SUPPORTED`), `OperatorAction`/`OperatorActionKind`; SPI
+  `core.spi.CommandFailureReaction` (`SENDER_REACTED`, `IGNORED`, `ANNOUNCED`, `UNKNOWN`) passed by the default
+  `CommandReceiver.receiveFailure(CommandFailure, BiConsumer<LocalTransaction, CommandFailureReaction>)`;
+  `MessageStore` defaults `setAside(..., reaction)`, `find`, `redeliver(id, OperatorAction, now)`, `discard`;
+  `StoredMessage` gains `setAsideAt`, `senderReaction`, `operatorAction` and the shared rules `redeliveryRefusal()`/
+  `discardRefusal()`/`redelivered`/`discarded`/`isDiscarded`; `MessageQuery` gains `kind` and `afterPosition`. The
+  runtime's `CommandFailureHandler` passes the reaction per path. A saga-scoped command is redelivered only when its
+  stored reaction is `IGNORED`; a discard is `CANCELLED` with `operator_action = DISCARDED` and blocks a keyed revival.
+  The in-memory transport's `MessageStoreQueries` implements `MessageOperations` (relay signal, INFO/DEBUG logs,
+  counter `saga_forge.message.operations`; `redeliver(String)` deprecated). Postgres V8 `V8__message_operations`
+  (`schema-upgrade-023.sql`) adds six columns; operator writes lock the row (`FOR UPDATE`). Starter:
+  `MessageOperations` bean, the `sagamessages` endpoint (`SagaMessagesEndpoint`, `SagaMessagesEndpointConfiguration`;
+  writes behind `management.endpoint.sagamessages.access=unrestricted`, 503 under Modulith interop). Fixture:
+  `SagaFixture.messages()`, `whenMessageOperator`, `Then.expectCommandDiscarded` (package-private `SetAsideCommands`,
+  `FixtureMessageOperations`); Spring test mode registers the fixture's as the `MessageOperations` bean. Property 54.
+  Spring example `SagaMessagesEndpointWebContainerTest`. Gaps G-023-01 to G-023-08.
+- With 023 (message operations) the whole build, container suites included (`mvn -Pcontainer-tests verify`), passed on
+  2026-12-06 (2,789 tests, 0 failures; 11 skipped); the release build `-P release` with Javadoc also passes.
 - Released to Maven Central (memory.md DEC-REL-01): Apache-2.0, `release` profile in the root POM, `release.yml`
   publishes on a `vX.Y.Z` tag. Published: core, runtime, test, transport-inmemory, storage-postgres, starter (plus the
   test jars of core, runtime and the transport). Keep the release build green: `mvn -P release -Dgpg.skip -DskipTests
@@ -363,7 +385,8 @@
   `@SagaCompensation`, `@DomainEvent`, `@Command`, `@CommandHandler`, `@Aggregate`, `@AggregateIdentifier`,
   `@AggregateLoader`, `@AggregateSaver`), scanner, `SagaContext`/`SagaLifecycle` contracts, `CommandGateway`,
   `DomainEvents`/`EventPublisher`, `core.metadata.SagaMetadata` (019), `core.operations` (`SagaOperations`, `SagaInstanceQuery`/`PageCursor`/
-  `SagaInstancePage`, `OperatorRequest`, `RepairResult`, `SagaResolution`, `InstanceCounts`, `RecoveryReport`), SPI
+  `SagaInstancePage`, `OperatorRequest`, `RepairResult`, `SagaResolution`, `InstanceCounts`, `RecoveryReport`; 023's
+  `MessageOperations`, `MessageListing`, `MessagePage`/`MessageCursor`, `MessageOperationResult`), SPI
   (`core.spi.model` `DomainTypes`/`DomainTypeResolver`, `AggregateEventSource`, 016). Zero dependencies.
 - `saga-forge-runtime` — the saga runtime; depends on the JDK, `saga-forge-core` and `opentelemetry-api` (010) only. Public surface:
   `SagaRuntime` with its host-facing builder (`operations()`, `stop()`, `Builder.recovery`), `StartupReport`,
@@ -376,7 +399,7 @@
   (`SagaModelCollector`, the runtime, `CommandGateway`/`EventPublisher` beans, `SagaRuntimeLifecycle`),
   `SpringTransactionConfiguration`, `PostgresStorageConfiguration` (`SchemaInitializer`), `SpringHostConfiguration`,
   `SagaForgeMetadataConfiguration`/`MdcMetadataAccessor` (019, SLF4J optional),
-  `ApplicationEventsConfiguration`, `SagaForgeActuatorConfiguration`, `SagasEndpointConfiguration` (`SagasEndpoint`, 015), the failure analyzers, `SagaForgeProperties`;
+  `ApplicationEventsConfiguration`, `SagaForgeActuatorConfiguration`, `SagasEndpointConfiguration` (`SagasEndpoint`, 015), `SagaMessagesEndpointConfiguration` (`SagaMessagesEndpoint`, 023), the failure analyzers, `SagaForgeProperties`;
   plus 007's transport wiring (`InMemoryTransportConfiguration`, `TransportLifecycle`, `EventReceiverCustomizer`,
   `ApplicationEventBridge`, `ModulithInteropConfiguration`/`ModulithMessageStore`), and 018's `SchemaInitializer`/
   `FlywaySchemaMigrator` (Flyway optional) with `SagaSchemaFailureAnalyzer`. No `SagaRuntimeConfig` for users

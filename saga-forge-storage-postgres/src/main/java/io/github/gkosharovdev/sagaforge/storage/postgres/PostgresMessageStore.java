@@ -1,5 +1,10 @@
 package io.github.gkosharovdev.sagaforge.storage.postgres;
 
+import io.github.gkosharovdev.sagaforge.core.operations.MessageOperationResult;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageRejection;
+import io.github.gkosharovdev.sagaforge.core.operations.OperatorAction;
+import io.github.gkosharovdev.sagaforge.core.operations.OperatorActionKind;
+import io.github.gkosharovdev.sagaforge.core.spi.CommandFailureReaction;
 import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
 import io.github.gkosharovdev.sagaforge.core.spi.TransactionBoundary;
 import io.github.gkosharovdev.sagaforge.core.spi.store.DeliveryFailure;
@@ -32,7 +37,9 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import javax.sql.DataSource;
 
@@ -65,7 +72,8 @@ public class PostgresMessageStore implements MessageStore {
   private static final String COLUMNS =
       "position, message_id, kind, payload_type, payload, command_id, ordering_key,"
           + " source_saga_type, source_saga_id, recorded_at, status, attempts, next_attempt_at, last_failure,"
-          + " leased_by, leased_until, consumed_at, set_aside_reason, external_ref, trace_context, metadata";
+          + " leased_by, leased_until, consumed_at, set_aside_reason, external_ref, trace_context, metadata,"
+          + " set_aside_at, sender_reaction, operator_action, operator_name, operator_reason, operator_at";
 
   private final DataSource dataSource;
   private final ClassLoader payloadClassLoader;
@@ -160,7 +168,8 @@ public class PostgresMessageStore implements MessageStore {
           + " leased_until = NULL, consumed_at = NULL, set_aside_reason = NULL,"
           + " external_ref = EXCLUDED.external_ref, trace_context = EXCLUDED.trace_context,"
           + " not_before = EXCLUDED.not_before, metadata = EXCLUDED.metadata"
-          + " WHERE saga_message_store.status = 'CANCELLED'";
+          + " WHERE saga_message_store.status = 'CANCELLED'"
+          + " AND saga_message_store.operator_action IS DISTINCT FROM 'DISCARDED'";
 
   private static final String INSERT_SQL =
       "INSERT INTO saga_message_store (message_id, kind, payload_type, payload, command_id, ordering_key,"
@@ -541,6 +550,35 @@ public class PostgresMessageStore implements MessageStore {
     }
   }
 
+  /**
+   * Sets the message aside in the caller's transaction and stores the engine's reaction ({@code
+   * specs/023-message-operations}); a stored {@code SENDER_REACTED} is kept.
+   */
+  @Override
+  public void setAside(
+      LocalTransaction tx,
+      String consumerId,
+      String messageId,
+      DeliveryFailure failure,
+      String reason,
+      CommandFailureReaction reaction) {
+    Connection connection =
+        tx.resource(Connection.class)
+            .orElseThrow(
+                () ->
+                    new IllegalStateException(
+                        "The active transaction has no java.sql.Connection resource; PostgresMessageStore cannot join it"));
+    try {
+      putAside(connection, consumerId, messageId, failure, reason, reaction);
+    } catch (SQLException e) {
+      tx.setRollbackOnly();
+      throw new UncheckedSqlException("could not set message " + messageId + " aside", e);
+    } catch (RuntimeException e) {
+      tx.setRollbackOnly();
+      throw e;
+    }
+  }
+
   private static void putAside(
       Connection connection,
       String consumerId,
@@ -548,16 +586,31 @@ public class PostgresMessageStore implements MessageStore {
       DeliveryFailure failure,
       String reason)
       throws SQLException {
+    putAside(connection, consumerId, messageId, failure, reason, null);
+  }
+
+  private static void putAside(
+      Connection connection,
+      String consumerId,
+      String messageId,
+      DeliveryFailure failure,
+      String reason,
+      CommandFailureReaction reaction)
+      throws SQLException {
     String trimmed = reason.length() > 4096 ? reason.substring(0, 4096) : reason;
     holderUpdate(
         connection,
         consumerId,
         messageId,
         "status = 'SET_ASIDE', set_aside_reason = ?,"
-            + " last_failure = CAST(? AS JSONB), leased_by = NULL, leased_until = NULL",
+            + " last_failure = CAST(? AS JSONB), leased_by = NULL, leased_until = NULL,"
+            + " set_aside_at = ?, sender_reaction = CASE WHEN sender_reaction = 'SENDER_REACTED'"
+            + " THEN sender_reaction ELSE coalesce(?, sender_reaction) END",
         statement -> {
           statement.setString(1, trimmed);
           statement.setString(2, PayloadCodec.encodeFailure(failure));
+          statement.setObject(3, utc(failure.at()));
+          statement.setString(4, reaction == null ? null : reaction.name());
         });
   }
 
@@ -604,6 +657,14 @@ public class PostgresMessageStore implements MessageStore {
       sql.append(" AND payload_type = ?");
       params.add(query.payloadType());
     }
+    if (query.kind() != null) {
+      sql.append(" AND kind = ?");
+      params.add(query.kind().name());
+    }
+    if (query.afterPosition() > 0) {
+      sql.append(" AND position > ?");
+      params.add(query.afterPosition());
+    }
     sql.append(" ORDER BY position LIMIT ?");
     params.add(query.limit());
     List<StoredMessage> rows =
@@ -642,13 +703,117 @@ public class PostgresMessageStore implements MessageStore {
           try (PreparedStatement statement =
               connection.prepareStatement(
                   "UPDATE saga_message_store"
-                      + " SET status = 'UNCONSUMED', attempts = 0, next_attempt_at = ?, set_aside_reason = NULL"
-                      + " WHERE message_id = ? AND status = 'SET_ASIDE'")) {
+                      + " SET status = 'UNCONSUMED', attempts = 0, next_attempt_at = ?, set_aside_reason = NULL,"
+                      + " set_aside_at = NULL WHERE message_id = ? AND status = 'SET_ASIDE'")) {
             statement.setObject(1, utc(now));
             statement.setString(2, messageId);
             return statement.executeUpdate() == 1;
           }
         });
+  }
+
+  @Override
+  public Optional<StoredMessage> find(String messageId) {
+    Optional<StoredMessage> row =
+        inOwnTransaction(
+            "find message " + messageId, connection -> selectRow(connection, messageId, false));
+    return row.map(
+        message -> {
+          if (!message.hasPayload()) {
+            return message;
+          }
+          try {
+            return message.withPayload(decode(message.payloadType(), (String) message.payload()));
+          } catch (ClassNotFoundException | RuntimeException unreadable) {
+            return message; // the stored text, for an operator to read
+          }
+        });
+  }
+
+  @Override
+  public MessageOperationResult redeliver(String messageId, OperatorAction action, Instant now) {
+    return operatorWrite(
+        "redeliver message " + messageId,
+        messageId,
+        StoredMessage::redeliveryRefusal,
+        "status = 'UNCONSUMED', attempts = 0, next_attempt_at = ?, set_aside_reason = NULL,"
+            + " set_aside_at = NULL, leased_by = NULL, leased_until = NULL",
+        action,
+        now);
+  }
+
+  @Override
+  public MessageOperationResult discard(String messageId, OperatorAction action, Instant now) {
+    return operatorWrite(
+        "discard message " + messageId,
+        messageId,
+        StoredMessage::discardRefusal,
+        "status = 'CANCELLED', consumed_at = ?, set_aside_reason = NULL, set_aside_at = NULL,"
+            + " leased_by = NULL, leased_until = NULL",
+        action,
+        now);
+  }
+
+  /**
+   * One operator write (contracts/message-store-spi.md): holds the row, asks it whether the action
+   * applies, and if so updates it with {@code assignments} (whose one parameter is {@code now}) and
+   * the operator action, all in one transaction.
+   */
+  private MessageOperationResult operatorWrite(
+      String description,
+      String messageId,
+      Function<StoredMessage, Optional<MessageOperationResult.NotApplied>> refusal,
+      String assignments,
+      OperatorAction action,
+      Instant now) {
+    if (messageId == null || messageId.isBlank()) {
+      throw new IllegalArgumentException("messageId must not be blank");
+    }
+    if (action == null || now == null) {
+      throw new IllegalArgumentException("action and now must not be null");
+    }
+    return inOwnTransaction(
+        description,
+        connection -> {
+          Optional<StoredMessage> held = selectRow(connection, messageId, true);
+          if (held.isEmpty()) {
+            return MessageOperationResult.NotApplied.of(MessageRejection.NOT_FOUND);
+          }
+          Optional<MessageOperationResult.NotApplied> refused = refusal.apply(held.get());
+          if (refused.isPresent()) {
+            return refused.get();
+          }
+          try (PreparedStatement statement =
+              connection.prepareStatement(
+                  "UPDATE saga_message_store SET "
+                      + assignments
+                      + ", operator_action = ?, operator_name = ?, operator_reason = ?,"
+                      + " operator_at = ? WHERE message_id = ? RETURNING "
+                      + COLUMNS)) {
+            statement.setObject(1, utc(now));
+            statement.setString(2, action.kind().name());
+            statement.setString(3, action.operator());
+            statement.setString(4, action.reason());
+            statement.setObject(5, utc(action.at()));
+            statement.setString(6, messageId);
+            return new MessageOperationResult.Applied(readAll(statement, false).get(0));
+          }
+        });
+  }
+
+  /** The row with {@code messageId}, its payload as stored text; locked with {@code lock}. */
+  private static Optional<StoredMessage> selectRow(
+      Connection connection, String messageId, boolean lock) throws SQLException {
+    try (PreparedStatement statement =
+        connection.prepareStatement(
+            "SELECT "
+                + COLUMNS
+                + " FROM saga_message_store WHERE message_id = ?"
+                + (lock ? " FOR UPDATE" : ""))) {
+      statement.setString(1, messageId);
+      List<StoredMessage> rows = readAll(statement, !lock);
+      return rows.isEmpty() ? Optional.empty() : Optional.of(rows.get(0));
+    }
   }
 
   @Override
@@ -697,27 +862,47 @@ public class PostgresMessageStore implements MessageStore {
     String commandId = r.getString("command_id");
     String lastFailure = r.getString("last_failure");
     return new StoredMessage(
-        r.getLong("position"),
-        r.getString("message_id"),
-        MessageKind.valueOf(r.getString("kind")),
-        r.getString("payload_type"),
-        rawPayload ? r.getString("payload") : null,
-        commandId == null ? null : PayloadCodec.decodeCommandId(commandId),
-        r.getString("ordering_key"),
-        r.getString("source_saga_type"),
-        r.getString("source_saga_id"),
-        instant(r, "recorded_at"),
-        MessageStatus.valueOf(r.getString("status")),
-        r.getInt("attempts"),
-        instant(r, "next_attempt_at"),
-        lastFailure == null ? null : PayloadCodec.decodeFailure(lastFailure),
-        r.getString("leased_by"),
-        instant(r, "leased_until"),
-        instant(r, "consumed_at"),
-        r.getString("set_aside_reason"),
-        r.getString("external_ref"),
-        traceContext(r.getString("trace_context")),
-        JsonCodec.decodeMetadata(r.getString("metadata")));
+            r.getLong("position"),
+            r.getString("message_id"),
+            MessageKind.valueOf(r.getString("kind")),
+            r.getString("payload_type"),
+            rawPayload ? r.getString("payload") : null,
+            commandId == null ? null : PayloadCodec.decodeCommandId(commandId),
+            r.getString("ordering_key"),
+            r.getString("source_saga_type"),
+            r.getString("source_saga_id"),
+            instant(r, "recorded_at"),
+            MessageStatus.valueOf(r.getString("status")),
+            r.getInt("attempts"),
+            instant(r, "next_attempt_at"),
+            lastFailure == null ? null : PayloadCodec.decodeFailure(lastFailure),
+            r.getString("leased_by"),
+            instant(r, "leased_until"),
+            instant(r, "consumed_at"),
+            r.getString("set_aside_reason"),
+            r.getString("external_ref"),
+            traceContext(r.getString("trace_context")),
+            JsonCodec.decodeMetadata(r.getString("metadata")))
+        .withOperatorState(
+            instant(r, "set_aside_at"),
+            reaction(r.getString("sender_reaction")),
+            operatorAction(r));
+  }
+
+  private static CommandFailureReaction reaction(String name) {
+    return name == null ? null : CommandFailureReaction.valueOf(name);
+  }
+
+  private static OperatorAction operatorAction(ResultSet r) throws SQLException {
+    String kind = r.getString("operator_action");
+    if (kind == null) {
+      return null;
+    }
+    return new OperatorAction(
+        OperatorActionKind.valueOf(kind),
+        r.getString("operator_name"),
+        r.getString("operator_reason"),
+        instant(r, "operator_at"));
   }
 
   /**

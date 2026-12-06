@@ -66,7 +66,11 @@ class SchemaUpgrade022Test {
             List.of("saga_instance", "saga_lifecycle_history", "saga_message_store")) {
           assertThat(columns(statement, UPGRADED, table))
               .as(table)
-              .containsExactlyInAnyOrderElementsOf(columns(statement, FRESH, table));
+              .containsExactlyInAnyOrderElementsOf(
+                  columns(statement, FRESH, table).stream()
+                      // 023 added the operator columns after 022.
+                      .filter(column -> !addedBy023(table, column))
+                      .toList());
         }
 
         String afterFirstRun = single(statement, "SELECT to_jsonb(i)::text FROM saga_instance i");
@@ -80,6 +84,19 @@ class SchemaUpgrade022Test {
         statement.execute("DROP SCHEMA IF EXISTS " + FRESH + " CASCADE");
       }
     }
+  }
+
+  /** Whether {@code column} (as {@code columns} prints it) is one of the columns 023 added. */
+  static boolean addedBy023(String table, String column) {
+    return table.equals("saga_message_store")
+        && List.of(
+                "set_aside_at",
+                "sender_reaction",
+                "operator_action",
+                "operator_name",
+                "operator_reason",
+                "operator_at")
+            .contains(column.substring(0, column.indexOf(' ')));
   }
 
   private static void recreate(Statement statement, String schema) throws SQLException {

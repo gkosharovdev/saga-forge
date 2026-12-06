@@ -85,7 +85,10 @@ public final class InMemorySagaInfrastructure {
             interceptor,
             builder.failureClassifiers,
             builder.domainTypes,
-            clock::advance);
+            clock::advance,
+            new SetAsideCommands(
+                sagaId -> storage.findById(sagaId).map(SagaInstance::sagaType).orElse(null)),
+            clock::instant);
     this.failureClassifiers = builder.failureClassifiers;
     List<Participant> participants = new ArrayList<>();
     participants.add(storage);

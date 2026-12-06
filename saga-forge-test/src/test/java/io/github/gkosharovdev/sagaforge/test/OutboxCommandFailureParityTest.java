@@ -5,6 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
 import io.github.gkosharovdev.sagaforge.core.execution.harness.InMemorySagaContextStore;
 import io.github.gkosharovdev.sagaforge.core.execution.harness.MapHandlerInstanceProvider;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageListing;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageOperations;
+import io.github.gkosharovdev.sagaforge.core.operations.OperatorRequest;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandInterceptor;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaInstance;
@@ -50,8 +53,25 @@ class OutboxCommandFailureParityTest {
 
   private record Sent(Object command, CommandId commandId) {}
 
+  /**
+   * @param redelivery what an operator's redelivery of each set-aside command answered (023): a
+   *     refusal as is, an applied one as {@code "APPLIED"}
+   */
   private record Observed(
-      SagaInstance instance, List<Sent> commands, List<SagaOutcome> outcomeEvents) {}
+      SagaInstance instance,
+      List<Sent> commands,
+      List<SagaOutcome> outcomeEvents,
+      List<Object> redelivery) {}
+
+  private static final OperatorRequest OPERATOR = new OperatorRequest("alice", "courier is back");
+
+  /** Redelivers every set-aside command through {@code operations} (023). */
+  private static List<Object> redeliverAll(MessageOperations operations) {
+    return operations.list(MessageListing.builder().build()).messages().stream()
+        .map(message -> operations.redeliver(message.messageId(), OPERATOR))
+        .map(result -> result.applied() ? (Object) "APPLIED" : result)
+        .toList();
+  }
 
   static Stream<Arguments> scenarios() {
     return Stream.of(
@@ -73,6 +93,7 @@ class OutboxCommandFailureParityTest {
     assertThat(fixture.instance()).as("stored instance").isEqualTo(transport.instance());
     assertThat(fixture.commands()).as("committed commands").isEqualTo(transport.commands());
     assertThat(fixture.outcomeEvents()).as("outcome events").isEqualTo(transport.outcomeEvents());
+    assertThat(fixture.redelivery()).as("operator redelivery").isEqualTo(transport.redelivery());
   }
 
   private static Observed throughFixture(Failure failure) {
@@ -93,7 +114,11 @@ class OutboxCommandFailureParityTest {
         fixture.commands().stream()
             .map(command -> new Sent(command.command(), command.commandId()))
             .toList();
-    return new Observed(fixture.current(sagaId).orElseThrow().stored(), commands, outcomeEvents);
+    return new Observed(
+        fixture.current(sagaId).orElseThrow().stored(),
+        commands,
+        outcomeEvents,
+        redeliverAll(fixture.messages()));
   }
 
   private static Observed throughInMemoryTransport(Failure failure) {
@@ -167,7 +192,8 @@ class OutboxCommandFailureParityTest {
       return new Observed(
           storage.committed().findById(sagaId).orElseThrow(),
           List.copyOf(committed),
-          outcomeEvents);
+          outcomeEvents,
+          redeliverAll(transport.queries()));
     } finally {
       transport.stop(Duration.ofSeconds(5));
     }

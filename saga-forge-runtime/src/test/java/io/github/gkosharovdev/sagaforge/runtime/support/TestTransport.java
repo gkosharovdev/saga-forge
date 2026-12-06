@@ -1,6 +1,7 @@
 package io.github.gkosharovdev.sagaforge.runtime.support;
 
 import io.github.gkosharovdev.sagaforge.core.spi.CommandFailure;
+import io.github.gkosharovdev.sagaforge.core.spi.CommandFailureReaction;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandReceiver;
 import io.github.gkosharovdev.sagaforge.core.spi.EventDispatcher;
 import io.github.gkosharovdev.sagaforge.core.spi.EventReceiver;
@@ -45,7 +46,13 @@ public final class TestTransport implements EventDispatcher {
    * transaction ended. {@code UNKNOWN} when the transaction is not an {@link
    * InMemoryTransactionBoundary} one.
    */
-  public record SetAside(CommandFailure report, Ending ending) {}
+  public record SetAside(CommandFailure report, Ending ending, CommandFailureReaction reaction) {
+
+    /** A set-aside whose reaction the receiver did not say (a 012-style callback). */
+    public SetAside(CommandFailure report, Ending ending) {
+      this(report, ending, null);
+    }
+  }
 
   private final List<SetAside> setAsides = new CopyOnWriteArrayList<>();
   private volatile CommandReceiver commandReceiver;
@@ -96,16 +103,16 @@ public final class TestTransport implements EventDispatcher {
     }
     connected.receiveFailure(
         report,
-        tx -> {
+        (tx, reaction) -> {
           AtomicReference<Ending> ending = new AtomicReference<>(Ending.UNKNOWN);
           tx.resource(InMemoryTransactionBoundary.Scope.class)
               .ifPresentOrElse(
                   scope -> {
                     scope.onCommit(() -> ending.set(Ending.COMMITTED));
                     scope.onRollback(() -> ending.set(Ending.ROLLED_BACK));
-                    scope.onEnd(() -> setAsides.add(new SetAside(report, ending.get())));
+                    scope.onEnd(() -> setAsides.add(new SetAside(report, ending.get(), reaction)));
                   },
-                  () -> setAsides.add(new SetAside(report, Ending.UNKNOWN)));
+                  () -> setAsides.add(new SetAside(report, Ending.UNKNOWN, reaction)));
         });
   }
 

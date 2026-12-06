@@ -20,6 +20,14 @@ record CommandSetAside(
     String causeType,
     int attempts) {
 
+  /**
+   * @return the id an operator redelivers or discards it by: its command id's value, as the
+   *     transport stores it (023)
+   */
+  String messageId() {
+    return commandId.value();
+  }
+
   String describe() {
     return commandType.getSimpleName()
         + " ("

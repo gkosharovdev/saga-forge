@@ -6,6 +6,7 @@ import io.github.gkosharovdev.sagaforge.core.deadline.DeadlineReached;
 import io.github.gkosharovdev.sagaforge.core.deadline.OpenDeadline;
 import io.github.gkosharovdev.sagaforge.core.failure.FailureClassification;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
+import io.github.gkosharovdev.sagaforge.core.operations.MessageListing;
 import io.github.gkosharovdev.sagaforge.core.outcome.SagaOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.HandlingOutcome;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaFailure;
@@ -14,7 +15,10 @@ import io.github.gkosharovdev.sagaforge.core.spi.SagaLifecycleEntry;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaLifecycleEventKind;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaStatus;
 import io.github.gkosharovdev.sagaforge.core.spi.StepRecord;
+import io.github.gkosharovdev.sagaforge.core.spi.store.MessageStatus;
+import io.github.gkosharovdev.sagaforge.core.spi.store.StoredMessage;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -464,6 +468,38 @@ public final class Then {
               commandType.getSimpleName() + " (" + classification + ")",
               "given up on",
               actual.stream().map(CommandSetAside::describe).toList()));
+    }
+    return this;
+  }
+
+  /**
+   * An operator discarded an outbox command of {@code commandType} that the fixture had given up
+   * on, so it is never delivered again ({@code specs/023-message-operations}); looked up across
+   * every command given up on since the fixture was created or reset, not only this action's.
+   *
+   * @throws IllegalArgumentException if {@code commandType} is {@code null}
+   */
+  public Then expectCommandDiscarded(Class<?> commandType) {
+    if (commandType == null) {
+      throw new IllegalArgumentException("commandType must not be null");
+    }
+    List<StoredMessage> kept =
+        fixture
+            .messages()
+            .list(
+                MessageListing.builder()
+                    .statuses(EnumSet.allOf(MessageStatus.class))
+                    .payloadType(commandType.getName())
+                    .limit(MessageListing.MAX_LIMIT)
+                    .build())
+            .messages();
+    if (kept.stream().noneMatch(StoredMessage::isDiscarded)) {
+      throw fail(
+          Messages.expectedActual(
+              "expected discarded",
+              commandType.getSimpleName(),
+              "kept as",
+              kept.stream().map(message -> message.messageId() + " " + message.status()).toList()));
     }
     return this;
   }

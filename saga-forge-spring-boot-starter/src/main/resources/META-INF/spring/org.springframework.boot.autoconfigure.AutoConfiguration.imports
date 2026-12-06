@@ -12,3 +12,4 @@ io.github.gkosharovdev.sagaforge.spring.failure.SagaForgeFailureConfiguration
 io.github.gkosharovdev.sagaforge.spring.runtime.SagaRuntimeConfiguration
 io.github.gkosharovdev.sagaforge.spring.actuator.SagaForgeActuatorConfiguration
 io.github.gkosharovdev.sagaforge.spring.actuator.SagasEndpointConfiguration
+io.github.gkosharovdev.sagaforge.spring.actuator.SagaMessagesEndpointConfiguration

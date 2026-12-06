@@ -705,7 +705,9 @@ public final class Relay {
     try {
       commands.receiveFailure(
           report,
-          tx -> messageStore.setAside(tx, consumerId, message.messageId(), recorded, reason));
+          (tx, reaction) ->
+              messageStore.setAside(
+                  tx, consumerId, message.messageId(), recorded, reason, reaction));
     } catch (LeaseLostException lost) {
       logger.log(Level.WARNING, () -> "saga.transport.leaseLost message=" + message.messageId());
       return;
