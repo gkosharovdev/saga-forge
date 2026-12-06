@@ -138,6 +138,12 @@
                 <artifactId>spring-boot-configuration-processor</artifactId>
                 <version>${spring-boot.version}</version>
             </dependency>
+            <!-- Keep Resilience4j's transitive Micrometer dependency on the patched release. -->
+            <dependency>
+                <groupId>io.micrometer</groupId>
+                <artifactId>micrometer-core</artifactId>
+                <version>1.16.6</version>
+            </dependency>
         </dependencies>
     </dependencyManagement>
 
