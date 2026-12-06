@@ -551,10 +551,24 @@ final class UnitOfWork implements BoundUnitOfWork {
 
   @Override
   public boolean cancelScheduled(String messageId) {
-    if (scheduled.removeIf(message -> message.messageId().equals(messageId))) {
-      return true;
+    Optional<ScheduledMessage> inBatch =
+        scheduled.stream().filter(message -> message.messageId().equals(messageId)).findFirst();
+    boolean cancelled;
+    if (inBatch.isPresent()) {
+      scheduled.remove(inBatch.get());
+      // a keyed id may also be stored by an earlier unit of work; withdraw that one too
+      if (inBatch.get().commandId() != null && inBatch.get().commandId().keyed()) {
+        settings.outbox().cancel(List.of(messageId));
+      }
+      cancelled = true;
+    } else {
+      cancelled = settings.outbox().cancel(List.of(messageId)).contains(messageId);
     }
-    return settings.outbox().cancel(List.of(messageId)).contains(messageId);
+    if (cancelled) {
+      // a cancelled keyed command was never handled: the same key may schedule again (SF-26)
+      claimedKeyed.remove(messageId);
+    }
+    return cancelled;
   }
 
   @Override

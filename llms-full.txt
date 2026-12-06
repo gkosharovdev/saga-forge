@@ -1861,8 +1861,8 @@ Source: `saga-forge-example-spring/src/main/java/io/github/gkosharovdev/sagaforg
 What happens on a rerun:
 
 - **`send(command, key)`** of an outbox command stores the message with an id computed from the command's type and
-  the key. If the message store still holds a message with that id, in any status (waiting, handled, set aside,
-  cancelled), nothing is stored and `send` returns normally. The repeat is logged at INFO as
+  the key. If the message store still holds a message with that id, waiting, handled or set aside, nothing is stored
+  and `send` returns normally. The repeat is logged at INFO as
   `saga.command.duplicate commandType=… commandId=…` and counted in `saga_forge.command.duplicates`.
 - **`schedule(command, at, key)`** does the same for a scheduled command and returns the same `ScheduledCommandId`
   every time. The first due time and payload stand; a rerun does not move it.
@@ -1887,7 +1887,11 @@ You don't need to keep the returned handle: `ScheduledCommandId.of(RequestReview
 
 `reschedule` moves a command that is still waiting and has not been attempted yet; it returns `false` if the command
 is being delivered, was handled, cancelled or set aside, or is unknown. A time in the past makes it due at once.
-`reschedule` also works for handles an unkeyed `schedule` returned. Neither works under Spring Modulith interop, which
+`reschedule` also works for handles an unkeyed `schedule` returned.
+
+A cancelled command was never handled, so its key is free again: a later `schedule` (or `send`) with the same key
+stores the command anew, under the same handle, and it runs once. This also holds when the cancel and the new
+`schedule` happen in one transaction. Neither works under Spring Modulith interop, which
 stores no due times (see [Deadlines](deadlines.md)).
 
 ## How long a key stays used
@@ -1895,6 +1899,12 @@ stores no due times (see [Deadlines](deadlines.md)).
 A key stays used while its message is retained in the message store: until the retention sweep removes the consumed
 message, 7 days after it was handled by default (`saga-forge.transport.retention`). After that, the same key stores
 a new command. If a policy can rerun later than that, lengthen the retention or keep your own record of handled keys.
+
+A key is a deduplication window, not a once-ever guarantee. Some reruns have no upper bound: Spring Modulith
+republishes an incomplete event publication until its listener succeeds, so an outage or a listener that fails until
+a fix is deployed can run the policy again weeks later. No retention covers that. When repeating a command's effect
+would be wrong, its handler still needs its own check against the business state, for example "a reminder was
+already sent for this due date".
 
 ## Immediate commands
 
@@ -1925,6 +1935,38 @@ assertThat(notifications.reviewRequests()).containsExactly("order-11");
 ```
 
 Source: `saga-forge-example-spring/src/test/java/io/github/gkosharovdev/sagaforge/example/spring/KeyedPolicyContextTest.java`
+
+Calling the bean works only when the listener runs on the caller's thread. Spring Modulith's
+`@ApplicationModuleListener` is `@Async`: calling the bean runs each call on another thread, and `whenTimeElapses`
+then races them, so the test passes or fails by timing. Call the bean's target object instead, in a transaction of
+its own, as the listener would run:
+
+```java
+OrderCompletedEvent completed = new OrderCompletedEvent("order-12");
+inTransaction(() -> policy().on(completed));
+inTransaction(() -> policy().on(completed));
+
+assertThat(notifications.receipts()).containsExactly("order-12");
+sagas.whenTimeElapses(ReceiptPolicy.REVIEW_DELAY.plus(Duration.ofMinutes(1)));
+assertThat(notifications.reviewRequests()).containsExactly("order-12");
+```
+
+with
+
+```java
+private static void inTransaction(Runnable work) {
+  new TransactionTemplate(context.getBean(PlatformTransactionManager.class))
+      .executeWithoutResult(status -> work.run());
+}
+
+private static ReceiptPolicy policy() {
+  return AopTestUtils.getUltimateTargetObject(context.getBean(ReceiptPolicy.class));
+}
+```
+
+Source: `saga-forge-example-spring/src/test/java/io/github/gkosharovdev/sagaforge/example/spring/KeyedPolicyOwnTransactionContextTest.java`
+
+The same applies to any `@Async` listener. To run such listeners on the test thread instead, see [Asynchronous listeners](spring-context-tests.md#asynchronous-listeners).
 
 <!-- docs/guide/vocabularies.md -->
 

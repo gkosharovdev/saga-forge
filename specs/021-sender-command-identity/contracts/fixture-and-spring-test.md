@@ -11,7 +11,7 @@ the Spring test mode (020) is the shipped runtime's gateway over `saga-forge-tes
 | F2 | the same with an `IN_UNIT_OF_WORK` command type, three separate invocations | three handlings, each with the same `CommandId` value (D5: the handler deduplicates) |
 | F3 | `schedule(reminder, at, key)` three times, then `whenTimeReaches(at)` | one handling at `at`; each call returned the same `ScheduledCommandId` |
 | F4 | `schedule(reminder, t1, key)`, `reschedule(ScheduledCommandId.of(type, key), t2)`, time reaches `t1` then `t2` | not handled at `t1`; handled once at `t2`; `reschedule` returned `true` |
-| F5 | `cancel(ScheduledCommandId.of(type, key))` on a pending one, then `schedule` again with the key | cancel returned `true`; the second `schedule` stores nothing; never handled |
+| F5 | `cancel(ScheduledCommandId.of(type, key))` on a pending one, then `schedule` again with the key | cancel returned `true`; the first never handled; the second `schedule` stores it again and it is handled once (SF-26, 2026-12-06) |
 | F6 | `reset()`, then the same keyed send | stored and handled again (the fixture's store was cleared); same `CommandId` value as before the reset |
 | F7 | a saga step sends a keyed outbox command whose handler throws a `FinalFailure` (with `outboxCommandAttempts(1)`) | the saga compensates as for an unkeyed command (012); the trigger names the command type |
 

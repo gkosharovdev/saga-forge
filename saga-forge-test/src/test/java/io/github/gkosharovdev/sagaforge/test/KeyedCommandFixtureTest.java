@@ -123,7 +123,9 @@ class KeyedCommandFixtureTest {
   }
 
   @Test
-  @DisplayName("F5: cancelled by key, a later keyed schedule stores nothing and it never runs")
+  @DisplayName(
+      "F5, SF-26: cancelled by key it never runs; a later keyed schedule of the same key stores it"
+          + " again and it runs once")
   void cancelled() {
     Instant at = fixture.clock().instant().plus(Duration.ofHours(1));
     fixture.whenInvoking(() -> gateway.schedule(new RemindInquiry("i-1"), at, KEY));
@@ -131,11 +133,36 @@ class KeyedCommandFixtureTest {
 
     fixture.whenInvoking(
         () -> cancelled[0] = gateway.cancel(ScheduledCommandId.of(RemindInquiry.class, KEY)));
-    fixture.whenInvoking(() -> gateway.schedule(new RemindInquiry("i-1"), at, KEY));
     fixture.whenTimeReaches(at.plusSeconds(1));
-
     assertThat(cancelled[0]).isTrue();
     assertThat(handledOf(RemindInquiry.class)).isEmpty();
+
+    Instant later = at.plus(Duration.ofHours(1));
+    fixture.whenInvoking(() -> gateway.schedule(new RemindInquiry("i-1"), later, KEY));
+    fixture.whenInvoking(() -> gateway.schedule(new RemindInquiry("i-1"), later, KEY));
+    fixture.whenTimeReaches(later.plusSeconds(1));
+
+    assertThat(handledOf(RemindInquiry.class)).hasSize(1);
+  }
+
+  @Test
+  @DisplayName(
+      "SF-26: cancel and schedule again with one key in one unit of work stores the second, once")
+  void cancelledAndScheduledInOneUnitOfWork() {
+    Instant at = fixture.clock().instant().plus(Duration.ofHours(1));
+    Instant later = at.plus(Duration.ofHours(1));
+    fixture.whenInvoking(() -> gateway.schedule(new RemindInquiry("i-1"), at, KEY));
+
+    fixture.whenInvoking(
+        () -> {
+          gateway.cancel(ScheduledCommandId.of(RemindInquiry.class, KEY));
+          gateway.schedule(new RemindInquiry("i-1"), later, KEY);
+        });
+    fixture.whenTimeReaches(at.plusSeconds(1));
+    assertThat(handledOf(RemindInquiry.class)).isEmpty();
+    fixture.whenTimeReaches(later.plusSeconds(1));
+
+    assertThat(handledOf(RemindInquiry.class)).hasSize(1);
   }
 
   @Test

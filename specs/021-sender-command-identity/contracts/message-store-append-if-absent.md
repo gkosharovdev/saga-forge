@@ -31,7 +31,8 @@ default boolean reschedule(LocalTransaction tx, String messageId, Instant notBef
 |---|---|---|
 | A1 | `appendIfAbsent` of a new id | stored as `append` would store it (same fields); returns `{}` |
 | A2 | same id again, after commit, message `UNCONSUMED` | returns `{id}`; one row; first payload kept |
-| A3 | same id, message `CONSUMED` / `SET_ASIDE` / `CANCELLED` | returns `{id}`; status unchanged |
+| A3 | same id, message `CONSUMED` / `SET_ASIDE` | returns `{id}`; status unchanged |
+| A3b | same id, message `CANCELLED` (SF-26, 2026-12-06) | returns `{}`; the entry replaces it: `UNCONSUMED`, new values, new position, no attempts; a rollback leaves it `CANCELLED` |
 | A4 | same id after `purgeConsumed` removed it | stored again; returns `{}` |
 | A5 | two entries with the same id in one call | one stored; returns `{id}` |
 | A6 | two transactions append the same id concurrently, both commit | one row; one call returns `{}`, the other `{id}`; no exception |

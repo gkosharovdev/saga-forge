@@ -168,8 +168,11 @@ public interface MessageStore {
 
   /**
    * Appends, in {@code tx}, each entry whose {@code messageId} no message in the store has, in any
-   * status, and returns the ids it did not append ({@code specs/021-sender-command-identity}). An
-   * appended entry is stored exactly as {@link #append} stores it. Of two entries with the same id
+   * status but {@link MessageStatus#CANCELLED}, and returns the ids it did not append ({@code
+   * specs/021-sender-command-identity}). An appended entry is stored exactly as {@link #append}
+   * stores it. An entry whose id belongs to a cancelled message replaces that message: a cancelled
+   * message was never handled, so the entry is stored as a new append would be, with a new position
+   * and no attempts, lease or failure, and the old message is gone. Of two entries with the same id
    * in one call, the first is appended and the second skipped. Atomic against concurrent calls: of
    * two transactions appending the same id, exactly one has it stored once both commit, and neither
    * throws for it. A message removed by {@link #purgeConsumed} no longer counts. {@link #append} is

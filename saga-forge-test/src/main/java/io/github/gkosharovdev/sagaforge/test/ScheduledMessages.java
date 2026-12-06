@@ -35,7 +35,11 @@ final class ScheduledMessages implements Participant {
 
   synchronized void add(List<ScheduledMessage> scheduled, SagaMetadata metadata) {
     scheduled.forEach(
-        message -> entries.put(message.messageId(), new Entry(message, State.WAITING, metadata)));
+        message -> {
+          // a cancelled id scheduled again (SF-26) takes a new place, as a new append does
+          entries.remove(message.messageId());
+          entries.put(message.messageId(), new Entry(message, State.WAITING, metadata));
+        });
   }
 
   /**

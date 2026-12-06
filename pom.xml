@@ -116,6 +116,12 @@
                 <type>pom</type>
                 <scope>import</scope>
             </dependency>
+            <!-- Keep Kafka's transitive LZ4 dependency on the patched release. -->
+            <dependency>
+                <groupId>at.yawk.lz4</groupId>
+                <artifactId>lz4-java</artifactId>
+                <version>1.11.4</version>
+            </dependency>
             <!-- 011: keeps the runtime's transaction boundary in one class (UnitOfWorkBoundaryTest) -->
             <dependency>
                 <groupId>com.tngtech.archunit</groupId>

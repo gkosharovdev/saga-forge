@@ -60,7 +60,8 @@ import java.util.function.Supplier;
  *
  * <p>A keyed outbox command or keyed scheduled command whose id the fixture stored before, since it
  * was created or reset, is not stored again ({@code specs/021-sender-command-identity}): the repeat
- * is logged as {@code saga.command.duplicate}, as the in-memory transport logs it.
+ * is logged as {@code saga.command.duplicate}, as the in-memory transport logs it. A cancelled one
+ * frees its id, so the same key schedules again (booking-service SF-26).
  */
 final class LoopBackTransport implements EventDispatcher, Outbox {
 
@@ -222,7 +223,9 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
 
   @Override
   public Set<String> cancel(Collection<String> messageIds) {
-    return scheduled.cancel(messageIds);
+    Set<String> cancelled = scheduled.cancel(messageIds);
+    keyedIds.release(cancelled);
+    return cancelled;
   }
 
   @Override

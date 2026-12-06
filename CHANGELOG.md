@@ -12,7 +12,8 @@ All notable changes to Saga Forge. Versions follow the `vX.Y.Z` release tags.
   same type and key is stored and handled once while its message is retained: a repeat stores nothing, returns
   normally, logs `saga.command.duplicate` and counts `saga_forge.command.duplicates`. A policy that an at-least-once
   listener runs again no longer stores a second command, and its handler keeps one idempotency path
-  (`commandId.value()`). See the new guide page "Commands from policies".
+  (`commandId.value()`). See the new guide page "Commands from policies". A cancelled command frees its key: a later
+  keyed `schedule` or `send` stores it again under the same handle (booking-service SF-26).
 - `CommandGateway.reschedule(ScheduledCommandId, Instant)` moves a waiting scheduled command (keyed or not);
   `ScheduledCommandId.of(type, key)` computes a keyed command's handle for `reschedule` and `cancel`.
 - SPI defaults: `Outbox.reschedule`, `MessageStore.appendIfAbsent` and `MessageStore.reschedule`, implemented by the
