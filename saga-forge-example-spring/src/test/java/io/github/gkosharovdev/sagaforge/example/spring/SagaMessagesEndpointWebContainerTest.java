@@ -56,7 +56,9 @@ class SagaMessagesEndpointWebContainerTest {
                       .anyRequest()
                       .permitAll())
           .httpBasic(Customizer.withDefaults())
-          .csrf(csrf -> csrf.disable());
+          // Actuator calls are stateless basic-auth requests with no session cookie to forge;
+          // CSRF protection stays on for everything else.
+          .csrf(csrf -> csrf.ignoringRequestMatchers("/actuator/**"));
       return http.build();
     }
 
