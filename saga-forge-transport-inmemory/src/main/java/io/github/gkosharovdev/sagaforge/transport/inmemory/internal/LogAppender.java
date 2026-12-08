@@ -24,11 +24,13 @@ import java.util.UUID;
  */
 final class LogAppender {
 
+  private final DomainTypes domainTypes;
   private final OrderingKeys orderingKeys;
   private final Logger logger;
   private final TransportInstrumentation instrumentation;
 
   LogAppender(DomainTypes domainTypes, Logger logger, TransportInstrumentation instrumentation) {
+    this.domainTypes = domainTypes;
     this.orderingKeys = new OrderingKeys(domainTypes);
     this.logger = logger;
     this.instrumentation = instrumentation;
@@ -92,7 +94,7 @@ final class LogAppender {
           new NewMessage(
                   batch.unitOfWorkId() + ":" + index,
                   MessageKind.EVENT,
-                  event.getClass().getName(),
+                  domainTypes.messageName(event.getClass()),
                   event,
                   null,
                   orderingKeys.ofEvent(event),
@@ -108,7 +110,7 @@ final class LogAppender {
           new NewMessage(
                   outgoing.commandId().value(),
                   MessageKind.COMMAND,
-                  command.getClass().getName(),
+                  domainTypes.messageName(command.getClass()),
                   command,
                   outgoing.commandId(),
                   orderingKeys.ofCommand(command, outgoing.commandId()),
@@ -127,7 +129,7 @@ final class LogAppender {
                   new NewMessage(
                           scheduled.messageId(),
                           scheduled.kind(),
-                          payload.getClass().getName(),
+                          domainTypes.messageName(payload.getClass()),
                           payload,
                           scheduled.commandId(),
                           null,
@@ -150,7 +152,7 @@ final class LogAppender {
     return new NewMessage(
             UUID.randomUUID().toString(),
             MessageKind.EVENT,
-            event.getClass().getName(),
+            domainTypes.messageName(event.getClass()),
             event,
             null,
             orderingKeys.ofEvent(event),

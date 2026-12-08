@@ -12,7 +12,7 @@ Command ChargeCard is delivered through the outbox but has no @CommandHandler
 
 With the starter this appears under Spring Boot's `APPLICATION FAILED TO START`. Find each line below by its fixed text;
 `{X}` marks a part filled in with a class, method or number. Messages come from
-`ReflectiveAnnotationScanner` (`saga-forge-core`, rules R1 to R33), `StartupChecks` (`saga-forge-runtime`) and the
+`ReflectiveAnnotationScanner` (`saga-forge-core`, rules R1 to R36), `StartupChecks` (`saga-forge-runtime`) and the
 starter's configuration checks.
 
 ## Saga class rules
@@ -20,6 +20,7 @@ starter's configuration checks.
 | Rule | Error text | What it means | How to fix |
 |---|---|---|---|
 | R1 | `@Saga class {S} must be a concrete class, not an interface or abstract class` | `@Saga` is on an interface or abstract class. | Put `@Saga` on a concrete class. |
+| R35 | `@Saga class {S} declares an invalid name '{n}' (R35): {violation}` | `@Saga(name)` is longer than 255 characters or holds whitespace or a control character. | Use a short name without spaces, for example `booking.checkout` or the old class name. |
 | R2 | `@Saga class {S} must declare exactly one @SagaId field, found {n}` | No `@SagaId` field, or more than one. | Declare exactly one `@SagaId private String sagaId;`. |
 | R2 | `@SagaId field {f} in {S} must be of type String` | The id field is a `UUID`, `long`, ... | Make it `String`. |
 | R3 | `@Saga class {S} must declare exactly one @StartSaga method, found {n}` | Zero or several start steps. | Mark exactly one step `@StartSaga`; split into two sagas if two events can start a process. |
@@ -85,6 +86,9 @@ R19 violations (after `has an invalid retry policy: `):
 | R23 | `Command {C} is delivered through the outbox but has no @CommandHandler` | An `@Command(delivery = OUTBOX)` type no registered class handles. | Add a handler, make sure its class is in the scanned packages (or a `SagaModelContributor`), or use `IN_UNIT_OF_WORK`. In `SagaFixture` record mode, `register(HandlerClass.class)`. |
 | R34 | `Command {C} has an invalid retry budget (R34): {violation}` | `@Command(retry = ...)` holds more than one `@RetryPolicy` (`retry holds at most one @RetryPolicy, found n`), is on a command that is not `OUTBOX` (`retry is allowed only for outbox commands (delivery = OUTBOX)`), or breaks one of R19's value checks (the total-backoff limit and the `maxAttempts = 1` defaults rule do not apply). | Keep one policy, on an `OUTBOX` command, with valid values. See [Failure classification](failure-classification.md). |
 | R33 | `@CommandHandler method {m} in {H} must declare at most one SagaMetadata parameter, found {n}` | A handler takes `SagaMetadata` twice. | Take it once, beside the command and an optional `CommandId`. |
+| R35 | `{T} declares an invalid name '{n}' (R35): {violation}` | A command's or event's `name` is longer than 255 characters or holds whitespace or a control character. | Use a short name without spaces. |
+| R36 | `Message types {A} and {B} share the name '{n}' (R36); give each command and event a unique name` | Two commands or events answer to one name: the same declared `name`, or a `name` equal to the other's class name. A type that declares a name also keeps answering to its own class name, under which its older messages are stored. | Give each its own name. When moving a class, delete the old class in the same change. See [Renaming and moving types](renaming.md). |
+| R36 | `Sagas {A} and {B} share the name '{n}' (R36); give each saga a unique name` | Two `@Saga` classes with one stable name. | Give each its own name, or delete the old class you moved. |
 
 ## Vocabularies of markers
 
@@ -105,6 +109,7 @@ Two rules exist only because a type can be marked by several vocabularies:
 |---|---|---|---|
 | R30 | `{T} is marked {marker1} ({role1}) and {marker2} ({role2}); a type has one role` | One class is, say, both an aggregate and a domain event, in one vocabulary or across two. | Give the class one role. |
 | R30 | `{T} names different identifiers: {marker1} {member1}, {marker2} {member2}` | Saga Forge's and jMolecules' identifier markers point at different members. | Mark the same member in both, or drop one marker. |
+| R30 | `{T} declares different names: '{n1}', '{n2}'; vocabularies that name a type must agree` | Saga Forge's `@DomainEvent(name)` and jMolecules' `@DomainEvent(namespace, name)` (read with `saga-forge.jmolecules.event-names=true`) differ. | Declare one name, or the same one in both. |
 | R31 | `{T} ({marker}) concerns no known aggregate: no known aggregate has identifier type {Id}. Name the aggregate on the link member, or give the aggregate its own identifier type` | A jMolecules event or command links by an identifier type no scanned aggregate uses. | Scan the aggregate's package, or name it: `@Association(aggregateType = A.class)` or `Association<A, ID>`. |
 | R31 | `... concerns no known aggregate: identifier type {Id} belongs to {A}, {B}. ...` | Two aggregates share the identifier type. | Name the aggregate on the link, or give each aggregate its own identifier type. |
 
@@ -147,6 +152,7 @@ Reported by the starter's failure analyzers with a *Description* and an *Action*
 | `{H} declares a @CommandHandler, @AggregateLoader or @AggregateSaver method but is not a bean.` | Annotate the host `@Component`/`@Service` (aggregates are exempt: they are loaded, not injected). |
 | `{H} hosts handlers but has several beans: ...` | One bean per handler host class. |
 | `Aggregate {A} has an @AggregateIdentifier of type {X}, but its Spring Data repository uses id type {Y} and no conversion exists.` | Use the same type, or register a converter. |
+| `Saga Forge message types share a name: Message types {A} and {B} share the name '{n}' (R36); ...` | Two commands or events in the model or the scanned packages answer to one name. Give each its own `name`; see [Renaming and moving types](renaming.md). |
 | `Saga model class {C} found in package {p} cannot be loaded: ...` | Fix the class's dependencies, or narrow `saga-forge.scan-packages`. |
 | `saga-forge.scan-packages contains '{x}', which is not a Java package name.` | List package names like `com.example.orders`. |
 | `saga-forge.runtime.max-total-retry-backoff must be a positive duration, but is {x}.` | Use a positive duration such as `30s`. |
@@ -164,5 +170,6 @@ Reported by the starter's failure analyzers with a *Description* and an *Action*
 | `{path} has unsupported value type {T}; ...` (Postgres) / `stored SagaContext value '{name}' of type {T}, which durable storage cannot persist` (fixture) | A `SagaContext` value is not a JSON scalar (often `BigDecimal`, `Instant`, a record). | Store `amount.toPlainString()`, `instant.toString()`, `enum.name()`; or a `Map`/`List` of scalars. |
 | `AggregateNotFoundException` | The loader or repository found no aggregate for the command's identifier. | Create the aggregate before sending the command, or use a creating handler (constructor/static factory). |
 | `NoCommandHandlerException` | A command type has no registered handler. | Add the handler and make sure its class is scanned. |
+| A message set aside as unreadable: `no message type is registered under the name '{n}' and no class has that name; ...` | A stored message's payload type is a declared name no registered type declares, or a class name no class has (a class moved or renamed without `name`). | Give the type that now carries the message `name = "{n}"` and redeliver the message; see [Renaming and moving types](renaming.md). A hand-assembled `PostgresMessageStore` needs the model's `MessageTypes`. |
 | Outcome `DUPLICATE_START` | A start event arrived while an instance with the same association value is active. | Expected for redelivery; otherwise use distinct association values. |
 | Outcome `UNMATCHED` | A non-start event found no active instance. | The instance already ended, or the start event never arrived. |

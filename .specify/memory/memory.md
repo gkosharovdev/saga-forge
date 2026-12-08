@@ -1180,7 +1180,9 @@ Added 2026-12-02 from booking-service's 060 migration (G-ADOPT-14 to G-ADOPT-17)
 
 Added 2026-12-05 from booking-service's 0.7.0-SNAPSHOT migration (SF-25 to SF-27): G-ADOPT-19 (keyed schedule after
 cancel) before the 0.7.0 tag; G-ADOPT-18 (`SagaFailed` causes) in 0.7.0 or 0.7.1; G-ADOPT-20 (key parts on
-`CommandFailed`) in 0.8.0. Their Q3 confirms type lists suffice for classifiers (022 needs no predicate rule).
+`CommandFailed`) in 0.8.0, moved to 0.9.0 (not in the 0.8.0 tag). Their Q3 confirms type lists suffice for classifiers (022 needs no predicate rule).
+
+Added 2026-12-08 from booking-service SF-28: G-ADOPT-21 (stable message names), done as 024 for 0.9.0 (0.8.0 was already tagged at 023's merge).
 
 Order revised 2026-11-27 (user) after booking-service's 0.5.0 assessment: 021 and 022 remove the workarounds that are
 awkward in client code; 015b follows. The assessment recommends migrating on 0.5.0 now.
@@ -1626,9 +1628,21 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
   be reversed. A listener finds its business case by recomputing `CommandId.keyed(type, key)` for every candidate. The
   guide's failure-classification page recommends exactly that, which assumes the listener knows the id.
 - **Origin**: booking-service SF-27 (P3), 2026-12-05.
-- **Status**: accepted, target 0.8.0. Store the key parts with a keyed message (`PayloadCodec` today writes only
+- **Status**: accepted, target 0.9.0 (missed the 0.8.0 tag). Store the key parts with a keyed message (`PayloadCodec` today writes only
   `"keyed": true`) and carry them on `CommandFailed` as an optional `IdempotencyKey`; document that key parts are stored
   and shown, so they must not hold personal data (as G-019-06 for metadata). Kafka must carry them too (G-021-04).
+
+### G-ADOPT-21: A command's class name is part of its persisted identity
+- **Description**: `CommandId.of`/`keyed` and `ScheduledCommandId.of` hash the command's fully qualified class name,
+  and `saga_message_store.payload_type`, `CommandFailed.commandId.commandType` and `saga_instance.saga_type` store
+  class names. Moving a command class orphans its scheduled deadlines (cancel and reschedule miss), breaks keyed dedup
+  and makes stored messages unreadable.
+- **Origin**: booking-service SF-28, 2026-12-08. Also missed by the report: `source_saga_type`,
+  `CompensationTrigger.eventType`/`commandType`, `OutcomeTrigger.commandType`, `DeadlineReached.sagaType`, ordering
+  keys, step names in `steps` and history, aggregate class names in history, exception type columns.
+- **Status**: closed 2026-12-08 by `specs/024-stable-message-names` (target 0.9.0): `name` on `@Command`,
+  `@DomainEvent` and `@Saga`, defaulting to the class name (ids of unchanged applications identical), a `MessageTypes`
+  registry for reading, rules R35/R36, Property 55, guide page `renaming.md`. No aliases (G-024-01).
 
 ## Saga outcome events (011)
 
@@ -2400,3 +2414,65 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
   message: it stores no log of handled events or commands. Its register is written outside any unit of work and is not
   a rollback participant (a give-up happens after the delivering unit of work ended), unlike `KeyedMessageIds`.
 - **Status**: accepted; tasks.md T049's "rollback participant" did not apply.
+
+## Stable message names (024)
+
+### G-024-01: No aliases
+- **Description**: a type has one name. SF-28 proposed `aliases` for reading old payload types; they cannot help
+  commands, whose name is hashed into ids that SQL cannot recompute, and events can be renamed with one `UPDATE` of
+  waiting and set-aside rows (guide `renaming.md`). A type that declares a name still reads rows stored under its own
+  class name.
+- **Status**: deferred; add `aliases` (read-only, events only) if an adopter cannot run the `UPDATE`.
+
+### G-024-02: Renaming a step method is still a data change
+- **Description**: step names are method names, stored in `saga_instance.steps`, history, outcomes and hashed into a
+  step's `CommandId`. There is no `@SagaStep(name)`. Association properties, deadline names, context keys and payload
+  field names are likewise stored as written.
+- **Status**: deferred; documented in `renaming.md` ("Needs a migration").
+
+### G-024-03: The scanner accepts two `@SagaStep` methods with one name
+- **Description**: overloads such as `on(A)` and `on(B)` pass validation, but step names are method names, so their
+  records collide. Found while writing `StableSagaNameTest`; pre-existing, not caused by 024.
+- **Status**: open; candidate rule: step method names unique per saga.
+
+### G-024-04: A named event outside the model and the scanned packages is unreadable after a restart
+- **Description**: the starter's `MessageTypes` holds the model's commands and events, named commands and events in
+  the scanned packages, and contributors' classes. An event with a declared name that only a listener publishes,
+  declared outside those packages, is stored under its name and then cannot be resolved: it is set aside.
+- **Status**: accepted; declare such types in a scanned package or through a `SagaModelContributor`.
+
+### G-024-05: Hand-assembled hosts must pass `MessageTypes`
+- **Description**: `PostgresMessageStore`'s old constructors use `MessageTypes.none()`, which resolves only class
+  names; a message stored under a declared name is then set aside. `ModulithMessageStore` likewise.
+- **Status**: accepted; documented in `renaming.md`. Revisit with G-022-01 (one place to hand host settings over).
+
+### G-024-06: No startup check of stored payload types
+- **Description**: a deploy that drops or renames a type without `name` is noticed per message, when it is set aside
+  as unreadable, not at startup.
+- **Status**: deferred; a check would query distinct waiting payload types at startup.
+
+### G-024-07: Command budget property keys are class names
+- **Description**: `saga-forge.transport.commands[<type>]` keys are checked against the model's class names; the relay
+  also matches a budget by the stored name, so both work at delivery, but the starter's check knows only class names.
+- **Status**: accepted.
+
+### G-024-08: Ordering keys of events use aggregate class names
+- **Description**: moving an aggregate changes the ordering key of events recorded after the deploy, so they are not
+  ordered against events of the same aggregate still waiting from before.
+- **Status**: accepted; documented.
+
+### G-024-09: jMolecules command names are not read
+- **Description**: `CommandId.keyed` and `ScheduledCommandId.of` are static and see only the built-in vocabulary, so
+  a command's name comes from Saga Forge's `@Command(name)` only. jMolecules event names are read only with
+  `saga-forge.jmolecules.event-names=true` (`JMoleculesDomainTypeResolver.withEventNames()`), off by default so an
+  upgrade does not change stored payload types.
+- **Status**: accepted.
+
+### G-024-10: A new name during a rolling deploy
+- **Description**: an older release cannot read a message stored under a name only the newer one declares; it sets the
+  message aside. Keeping the old class name as the name avoids it; a new logical name needs two deploys.
+- **Status**: accepted; documented in `renaming.md`.
+
+### G-024-11: Kafka must carry stable names
+- **Description**: a Kafka transport must use `DomainTypes.messageName` for its type header and `MessageTypes` to read.
+- **Status**: open, with the Kafka transport.

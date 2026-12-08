@@ -1,6 +1,7 @@
 package io.github.gkosharovdev.sagaforge.spring.modulith;
 
 import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
+import io.github.gkosharovdev.sagaforge.core.spi.model.MessageTypes;
 import io.github.gkosharovdev.sagaforge.core.spi.store.DeliveryFailure;
 import io.github.gkosharovdev.sagaforge.core.spi.store.LeaderElection;
 import io.github.gkosharovdev.sagaforge.core.spi.store.LeaderLease;
@@ -49,6 +50,7 @@ public final class ModulithMessageStore implements MessageStore {
   private final EventSerializer serializer;
   private final PostgresMessageStore records;
   private final ClassLoader payloadClassLoader;
+  private final MessageTypes messageTypes;
   private final Clock clock;
 
   public ModulithMessageStore(
@@ -57,10 +59,25 @@ public final class ModulithMessageStore implements MessageStore {
       PostgresMessageStore records,
       ClassLoader payloadClassLoader,
       Clock clock) {
+    this(registry, serializer, records, payloadClassLoader, MessageTypes.none(), clock);
+  }
+
+  /**
+   * A store that reads payload types through {@code messageTypes} ({@code
+   * specs/024-stable-message-names}).
+   */
+  public ModulithMessageStore(
+      EventPublicationRepository registry,
+      EventSerializer serializer,
+      PostgresMessageStore records,
+      ClassLoader payloadClassLoader,
+      MessageTypes messageTypes,
+      Clock clock) {
     this.registry = registry;
     this.serializer = serializer;
     this.records = records;
     this.payloadClassLoader = payloadClassLoader;
+    this.messageTypes = messageTypes;
     this.clock = clock;
   }
 
@@ -164,7 +181,7 @@ public final class ModulithMessageStore implements MessageStore {
           throw new IllegalStateException(
               "PUBLICATION_MISSING: no incomplete registry publication " + message.externalRef());
         }
-        Class<?> type = Class.forName(envelope.payloadType(), false, payloadClassLoader);
+        Class<?> type = messageTypes.resolve(envelope.payloadType(), payloadClassLoader);
         readable.add(message.withPayload(serializer.deserialize(envelope.payload(), type)));
       } catch (ClassNotFoundException | RuntimeException e) {
         unreadable.add(new UnreadableMessageException(message, e));
@@ -257,7 +274,7 @@ public final class ModulithMessageStore implements MessageStore {
         continue;
       }
       try {
-        Class<?> type = Class.forName(envelope.payloadType(), false, payloadClassLoader);
+        Class<?> type = messageTypes.resolve(envelope.payloadType(), payloadClassLoader);
         withPayload.add(message.withPayload(serializer.deserialize(envelope.payload(), type)));
       } catch (ClassNotFoundException | RuntimeException unreadable) {
         // Left out: a diagnostic query never fails on an unreadable payload.

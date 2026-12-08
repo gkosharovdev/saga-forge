@@ -101,4 +101,18 @@ public interface DomainTypeResolver {
    *     (jMolecules @Identity)"}
    */
   String describeIdentifier(DomainRole role);
+
+  /**
+   * The stable name this vocabulary declares for a domain event type ({@code
+   * specs/024-stable-message-names}), stored in place of its fully qualified class name. A
+   * command's name is read only from Saga Forge's own {@code @Command(name = ...)}, because {@code
+   * CommandId.keyed} hashes it without knowing the enabled vocabularies; a vocabulary returns empty
+   * for commands. Vocabularies that name the same type must agree (scanner rule R30).
+   *
+   * @param type any class
+   * @return the declared name, or empty if this vocabulary declares none (the default)
+   */
+  default Optional<String> messageName(Class<?> type) {
+    return Optional.empty();
+  }
 }

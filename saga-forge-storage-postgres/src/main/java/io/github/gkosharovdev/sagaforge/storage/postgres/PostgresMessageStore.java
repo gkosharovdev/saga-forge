@@ -7,6 +7,7 @@ import io.github.gkosharovdev.sagaforge.core.operations.OperatorActionKind;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandFailureReaction;
 import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
 import io.github.gkosharovdev.sagaforge.core.spi.TransactionBoundary;
+import io.github.gkosharovdev.sagaforge.core.spi.model.MessageTypes;
 import io.github.gkosharovdev.sagaforge.core.spi.store.DeliveryFailure;
 import io.github.gkosharovdev.sagaforge.core.spi.store.DuplicateMessageException;
 import io.github.gkosharovdev.sagaforge.core.spi.store.LeaderElection;
@@ -77,6 +78,7 @@ public class PostgresMessageStore implements MessageStore {
 
   private final DataSource dataSource;
   private final ClassLoader payloadClassLoader;
+  private final MessageTypes messageTypes;
   private final PostgresLeaderElection leaderElection;
 
   /**
@@ -93,12 +95,32 @@ public class PostgresMessageStore implements MessageStore {
    */
   public PostgresMessageStore(
       DataSource dataSource, TransactionBoundary transactions, ClassLoader payloadClassLoader) {
-    if (dataSource == null || transactions == null || payloadClassLoader == null) {
+    this(dataSource, transactions, payloadClassLoader, MessageTypes.none());
+  }
+
+  /**
+   * A store that reads payload types through {@code messageTypes} ({@code
+   * specs/024-stable-message-names}): a stable name a registered type declares is read as that
+   * type, any other payload type is loaded as a class name.
+   *
+   * @param payloadClassLoader loads payload classes by class name when reading; non-null
+   * @param messageTypes the model's message types by stable name; non-null
+   */
+  public PostgresMessageStore(
+      DataSource dataSource,
+      TransactionBoundary transactions,
+      ClassLoader payloadClassLoader,
+      MessageTypes messageTypes) {
+    if (dataSource == null
+        || transactions == null
+        || payloadClassLoader == null
+        || messageTypes == null) {
       throw new IllegalArgumentException(
-          "dataSource, transactions and payloadClassLoader must not be null");
+          "dataSource, transactions, payloadClassLoader and messageTypes must not be null");
     }
     this.dataSource = dataSource;
     this.payloadClassLoader = payloadClassLoader;
+    this.messageTypes = messageTypes;
     this.leaderElection = new PostgresLeaderElection(dataSource);
   }
 
@@ -840,7 +862,7 @@ public class PostgresMessageStore implements MessageStore {
     if (json == null) {
       throw new IllegalStateException("message has no payload");
     }
-    return PayloadCodec.decode(payloadType, json, payloadClassLoader);
+    return PayloadCodec.decode(messageTypes.resolve(payloadType, payloadClassLoader), json);
   }
 
   /**

@@ -37,8 +37,12 @@ class AnnotationMetadataTest {
     }
 
     @Test
-    void isMarkerAnnotationWithNoAttributes() {
-      assertThat(Saga.class.getDeclaredMethods()).isEmpty();
+    void hasOnlyTheNameAttributeEmptyByDefault() throws NoSuchMethodException {
+      // specs/024-stable-message-names adds name; empty means the class name.
+      assertThat(Saga.class.getDeclaredMethods())
+          .extracting(java.lang.reflect.Method::getName)
+          .containsExactly("name");
+      assertThat(Saga.class.getDeclaredMethod("name").getDefaultValue()).isEqualTo("");
     }
   }
 
@@ -232,10 +236,12 @@ class AnnotationMetadataTest {
     }
 
     @Test
-    void hasExactlyOneAttribute() {
+    void hasAggregateAndNameAttributes() throws NoSuchMethodException {
+      // specs/024-stable-message-names adds name, empty by default.
       assertThat(DomainEvent.class.getDeclaredMethods())
           .extracting(java.lang.reflect.Method::getName)
-          .containsExactly("aggregate");
+          .containsExactlyInAnyOrder("aggregate", "name");
+      assertThat(DomainEvent.class.getDeclaredMethod("name").getDefaultValue()).isEqualTo("");
     }
 
     @Test
@@ -265,11 +271,13 @@ class AnnotationMetadataTest {
     }
 
     @Test
-    void hasDeliveryAndRetryAttributesWithTheirDefaults() throws NoSuchMethodException {
-      // specs/007-in-memory-transport FR-010 adds delivery; 022 adds retry, empty by default.
+    void hasDeliveryRetryAndNameAttributesWithTheirDefaults() throws NoSuchMethodException {
+      // specs/007-in-memory-transport FR-010 adds delivery; 022 adds retry, empty by default;
+      // 024 adds name, empty by default.
       assertThat(Command.class.getDeclaredMethods())
           .extracting(java.lang.reflect.Method::getName)
-          .containsExactlyInAnyOrder("delivery", "retry");
+          .containsExactlyInAnyOrder("delivery", "retry", "name");
+      assertThat(Command.class.getDeclaredMethod("name").getDefaultValue()).isEqualTo("");
       assertThat(Command.class.getDeclaredMethod("delivery").getDefaultValue())
           .isEqualTo(CommandDelivery.IN_UNIT_OF_WORK);
       assertThat((Object[]) Command.class.getDeclaredMethod("retry").getDefaultValue()).isEmpty();

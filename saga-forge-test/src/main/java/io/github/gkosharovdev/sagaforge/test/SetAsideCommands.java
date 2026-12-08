@@ -7,6 +7,7 @@ import io.github.gkosharovdev.sagaforge.core.operations.MessageRejection;
 import io.github.gkosharovdev.sagaforge.core.operations.OperatorAction;
 import io.github.gkosharovdev.sagaforge.core.spi.CommandFailureReaction;
 import io.github.gkosharovdev.sagaforge.core.spi.OutgoingCommand;
+import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
 import io.github.gkosharovdev.sagaforge.core.spi.store.DeliveryFailure;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageKind;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageQuery;
@@ -78,7 +79,7 @@ final class SetAsideCommands {
             before == null ? nextPosition++ : before.position(),
             messageId,
             MessageKind.COMMAND,
-            command.command().getClass().getName(),
+            DomainTypes.builtIn().messageName(command.command().getClass()),
             command.command(),
             command.commandId(),
             null,

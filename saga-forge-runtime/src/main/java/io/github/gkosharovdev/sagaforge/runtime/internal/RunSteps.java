@@ -373,7 +373,10 @@ final class RunSteps implements UnitOfWork.Work<Void, RunSteps.AttemptResult> {
                     context.settings().sources().now())
                 : CompensationTrigger.failureOutcome(
                     next.step().name(),
-                    next.recording().event().getClass().getName(),
+                    context
+                        .settings()
+                        .domainTypes()
+                        .messageName(next.recording().event().getClass()),
                     context.settings().sources().now());
         lifecycle.startCompensation(trigger.sagaId(), lifecycleTrigger);
         compensationStarted = true;

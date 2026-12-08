@@ -54,12 +54,18 @@ final class PayloadCodec {
    */
   static Object decode(String typeName, String json, ClassLoader classLoader)
       throws ClassNotFoundException {
-    Class<?> type = Class.forName(typeName, false, classLoader);
+    return decode(Class.forName(typeName, false, classLoader), json);
+  }
+
+  /**
+   * @throws IllegalStateException if {@code json} cannot be decoded into {@code type}
+   */
+  static Object decode(Class<?> type, String json) {
     try {
       return MAPPER.readValue(json, type);
     } catch (JacksonException e) {
       throw new IllegalStateException(
-          "payload cannot be decoded as " + typeName + ": " + e.getOriginalMessage(), e);
+          "payload cannot be decoded as " + type.getName() + ": " + e.getOriginalMessage(), e);
     }
   }
 

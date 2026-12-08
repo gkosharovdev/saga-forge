@@ -42,6 +42,25 @@ final class OptionalMarker {
     return type != null && !type.isAnnotation() && type.isAssignableFrom(candidate);
   }
 
+  /** The non-blank {@code String} value of attribute {@code name} of this annotation on it. */
+  Optional<String> attribute(AnnotatedElement element, String name) {
+    if (type == null || !type.isAnnotation()) {
+      return Optional.empty();
+    }
+    Annotation annotation = element.getAnnotation(annotationType());
+    if (annotation == null) {
+      return Optional.empty();
+    }
+    try {
+      Object value = type.getMethod(name).invoke(annotation);
+      return value instanceof String text && !text.isBlank()
+          ? Optional.of(text.strip())
+          : Optional.empty();
+    } catch (ReflectiveOperationException | LinkageError unreadable) {
+      return Optional.empty();
+    }
+  }
+
   @SuppressWarnings("unchecked")
   private Class<? extends Annotation> annotationType() {
     return (Class<? extends Annotation>) type;

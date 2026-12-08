@@ -3,6 +3,7 @@ package io.github.gkosharovdev.sagaforge.spring.modulith;
 import io.github.gkosharovdev.sagaforge.core.annotation.Saga;
 import io.github.gkosharovdev.sagaforge.core.annotation.StartDeadline;
 import io.github.gkosharovdev.sagaforge.core.spi.TransactionBoundary;
+import io.github.gkosharovdev.sagaforge.core.spi.model.MessageTypes;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageStore;
 import io.github.gkosharovdev.sagaforge.spring.SpringTransactionConfiguration;
 import io.github.gkosharovdev.sagaforge.spring.runtime.SagaModelCollector;
@@ -79,8 +80,10 @@ public class ModulithInteropConfiguration {
       TransactionBoundary transactions,
       Environment environment,
       ObjectProvider<Clock> clock,
-      ObjectProvider<SagaModelCollector> model) {
+      ObjectProvider<SagaModelCollector> model,
+      ObjectProvider<MessageTypes> messageTypes) {
     ClassLoader classLoader = ModulithInteropConfiguration.class.getClassLoader();
+    MessageTypes names = messageTypes.getIfAvailable(MessageTypes::none);
     if (!environment.containsProperty(INTEROP_PROPERTY)) {
       List<String> withDeadlines = sagasWithDeadlines(model);
       if (!withDeadlines.isEmpty()) {
@@ -91,7 +94,7 @@ public class ModulithInteropConfiguration {
                 + "; Saga Forge keeps its own message log (set "
                 + INTEROP_PROPERTY
                 + " to decide explicitly)");
-        return new PostgresMessageStore(dataSource, transactions, classLoader);
+        return new PostgresMessageStore(dataSource, transactions, classLoader, names);
       }
     }
     if (environment.getProperty(
@@ -106,8 +109,9 @@ public class ModulithInteropConfiguration {
     return new ModulithMessageStore(
         registry,
         serializer,
-        new PostgresMessageStore(dataSource, transactions, classLoader),
+        new PostgresMessageStore(dataSource, transactions, classLoader, names),
         classLoader,
+        names,
         clock.getIfUnique(Clock::systemUTC));
   }
 

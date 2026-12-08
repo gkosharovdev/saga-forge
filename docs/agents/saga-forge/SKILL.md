@@ -196,6 +196,11 @@ public class OrderProcessingSaga {
   `EventDispatcher`, `Outbox` or `MessageStore` beans in such a test. `@Async`/`@ApplicationModuleListener` listeners
   need a `SyncTaskExecutor` bean named `applicationTaskExecutor` in the test.
 
+- When moving or renaming a command, event or saga class, give the moved class its old fully qualified class name as
+  `name` (`@Command(name = ...)`, `@DomainEvent(name = ...)`, `@Saga(name = ...)`) in the same change and delete the
+  old class: scheduled commands, keyed sends, stored messages and running instances keep matching. A new type may take
+  a logical name (`booking.expire-unpaid`) from the start. Guide: `docs/guide/renaming.md`.
+
 ## Don't
 
 - Don't return a command (or anything) from a step; don't make a step take a command.
@@ -217,6 +222,8 @@ public class OrderProcessingSaga {
   deadline on an `@EndSaga`/`@StartCompensation` step, or make a timeout step `@StartSaga`.
 - Don't add `SagaRuntime` configuration classes in a Spring Boot app: the starter assembles everything.
 - Don't use classes in packages named `internal`.
+- Don't move or rename a command, event or saga class without keeping its old class name as `name`; don't change a
+  declared `name`, rename a `@SagaStep` method of a saga with running instances, or give two types one name (R36).
 - Don't mark one class with two roles (an aggregate that is also an event), or point Saga Forge's and jMolecules'
   identifier markers at different members (R30). Don't link a jMolecules event by a plain `String`/`UUID` member:
   it is never a link; use `@Association` or a typed identifier.
@@ -257,6 +264,8 @@ https://github.com/gkosharovdev/saga-forge/blob/master/docs/guide/validation-rul
 | `@SagaCompensation on m: forStep 'x' does not reference an existing method` | use the exact step method name |
 | `total retry backoff n ms exceeds the engine maximum` | shorten the `@RetryPolicy` |
 | `Command C has an invalid retry budget (R34): ...` | one `@RetryPolicy`, on an `OUTBOX` command, valid values |
+| `Message types A and B share the name 'n' (R36)` / `Sagas A and B share the name 'n' (R36)` | one name per type; delete the old class after a move |
+| `... declares an invalid name 'n' (R35)` | 1 to 255 characters, no whitespace |
 | `Event E has no value for association property 'p'` (at runtime) | the event needs a non-null field named `p` |
 
 Schema failures are reported by Spring Boot's failure analysis, not in that list:

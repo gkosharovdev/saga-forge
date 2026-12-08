@@ -47,7 +47,7 @@ final class OrderingKeys {
   String ofCommand(Object command, CommandId commandId) {
     Optional<String> id = identifier(command);
     if (id.isPresent()) {
-      return command.getClass().getName() + "#" + id.get();
+      return domainTypes.messageName(command.getClass()) + "#" + id.get();
     }
     return commandId.sagaScoped() ? "saga:" + commandId.sagaId() : null;
   }

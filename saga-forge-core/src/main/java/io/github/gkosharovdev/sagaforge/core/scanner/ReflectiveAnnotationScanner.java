@@ -18,6 +18,8 @@ import io.github.gkosharovdev.sagaforge.core.lifecycle.SagaContext;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
 import io.github.gkosharovdev.sagaforge.core.spi.model.DomainRole;
 import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
+import io.github.gkosharovdev.sagaforge.core.spi.model.MessageTypes;
+import io.github.gkosharovdev.sagaforge.core.spi.model.TypeNames;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
@@ -45,7 +47,8 @@ import java.util.TreeMap;
  * class rules ({@code validate} and {@code validateAll}):
  *
  * <ul>
- *   <li>{@code validateClassLevel} — R1: @Saga present, class is concrete
+ *   <li>{@code validateClassLevel} — R1: @Saga present, class is concrete; R35: a declared
+ *       {@code @Saga(name)} is a valid name (024)
  *   <li>{@code validateSagaMetadataField} — R32: at most one SagaMetadata field (019)
  *   <li>{@code validateSagaIdField} — R2: exactly one @SagaId field of type String
  *   <li>{@code validateSagaContextField} — at most one field of type {@code SagaContext} (optional)
@@ -86,6 +89,8 @@ import java.util.TreeMap;
  *   <li>{@code validateIdentifierFields} — exactly one @AggregateIdentifier field on
  *       each @Aggregate and {@code @DomainEvent} type, at most one on each @Command type
  *   <li>{@code validateEventAggregate} — @DomainEvent.aggregate names an @Aggregate class
+ *   <li>{@code validateMessageName} — R35: a declared command or event name is a valid name
+ *       (specs/024-stable-message-names)
  * </ul>
  *
  * Model rules across all hosts ({@code validateAll} only, reported as model errors):
@@ -103,6 +108,8 @@ import java.util.TreeMap;
  *   <li>{@code DomainTypeRules} — R30: the enabled vocabularies agree on each type's role and
  *       identifiers; R31: each event and command of another vocabulary concerns a known aggregate
  *       (specs/016-marker-spi-jmolecules)
+ *   <li>{@code validateUniqueNames} — R36: no two commands or events, and no two sagas, share a
+ *       stable name (specs/024-stable-message-names)
  * </ul>
  *
  * <p>Domain markers ({@code @Aggregate}, {@code @AggregateIdentifier}, {@code @DomainEvent},
@@ -327,8 +334,62 @@ public class ReflectiveAnnotationScanner implements AnnotationScanner {
     validateOutboxCommands(passedIn, hosts, modelErrors);
     validateCommandRetry(passedIn, modelErrors);
     domainTypeRules.validateVocabularies(toValidate, aggregatesOf(toValidate), modelErrors);
+    validateUniqueNames(passedIn, toValidate, modelErrors);
 
     return new ValidationReport(classResults, modelErrors);
+  }
+
+  /**
+   * R35 ({@code specs/024-stable-message-names}): the name a command or domain event type declares
+   * is 1 to 255 characters without whitespace or control characters.
+   */
+  private void validateMessageName(Class<?> type, List<String> errors) {
+    domainTypes
+        .declaredMessageName(type)
+        .ifPresent(
+            name ->
+                TypeNames.violation(name)
+                    .ifPresent(
+                        violation ->
+                            errors.add(
+                                domainTypes.displayName(type)
+                                    + " declares an invalid name '"
+                                    + name
+                                    + "' (R35): "
+                                    + violation)));
+  }
+
+  /**
+   * R36 ({@code specs/024-stable-message-names}): the commands and events of the model have
+   * distinct stable names, and so have its sagas; a type without a declared name counts with its
+   * class name.
+   */
+  private void validateUniqueNames(
+      Set<Class<?>> passedIn, Set<Class<?>> validated, List<String> modelErrors) {
+    List<Class<?>> messages =
+        validated.stream()
+            .filter(type -> domainTypes.isCommand(type) || domainTypes.isDomainEvent(type))
+            .toList();
+    modelErrors.addAll(MessageTypes.duplicates(domainTypes, messages));
+    Map<String, List<String>> sagasByName = new TreeMap<>();
+    passedIn.stream()
+        .filter(type -> type.isAnnotationPresent(Saga.class))
+        .forEach(
+            saga ->
+                sagasByName
+                    .computeIfAbsent(TypeNames.ofSaga(saga), name -> new ArrayList<>())
+                    .add(saga.getName()));
+    sagasByName.forEach(
+        (name, sagas) -> {
+          if (sagas.size() > 1) {
+            modelErrors.add(
+                "Sagas "
+                    + String.join(" and ", sagas.stream().sorted().toList())
+                    + " share the name '"
+                    + name
+                    + "' (R36); give each saga a unique name");
+          }
+        });
   }
 
   /** The model's aggregates: validated types and hosts with the aggregate role. */
@@ -368,6 +429,7 @@ public class ReflectiveAnnotationScanner implements AnnotationScanner {
     }
     domainTypeRules.validateIdentifiers(type, errors);
     domainTypeRules.validateEventAggregate(type, errors);
+    validateMessageName(type, errors);
 
     return host || !errors.isEmpty() ? new SagaValidationResult(type, errors) : null;
   }
@@ -725,6 +787,19 @@ public class ReflectiveAnnotationScanner implements AnnotationScanner {
           "@Saga class "
               + sagaClass.getSimpleName()
               + " must be a concrete class, not an interface or abstract class");
+    }
+    Saga saga = sagaClass.getAnnotation(Saga.class);
+    if (saga != null && !saga.name().isEmpty()) {
+      TypeNames.violation(saga.name())
+          .ifPresent(
+              violation ->
+                  errors.add(
+                      "@Saga class "
+                          + sagaClass.getSimpleName()
+                          + " declares an invalid name '"
+                          + saga.name()
+                          + "' (R35): "
+                          + violation));
     }
   }
 

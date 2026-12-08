@@ -63,6 +63,20 @@ public final class DomainTypes {
         }
       };
   private final Map<Executable, Optional<Marker>> commandHandlers = new ConcurrentHashMap<>();
+  private final ClassValue<List<String>> nameAnswers =
+      new ClassValue<>() {
+        @Override
+        protected List<String> computeValue(Class<?> type) {
+          if (isCommand(type)) {
+            return SagaForgeAnnotations.commandName(type).stream().toList();
+          }
+          return resolvers.stream()
+              .map(resolver -> resolver.messageName(type))
+              .flatMap(Optional::stream)
+              .distinct()
+              .toList();
+        }
+      };
 
   private DomainTypes(List<DomainTypeResolver> resolvers) {
     this.resolvers = resolvers;
@@ -308,8 +322,34 @@ public final class DomainTypes {
   }
 
   /**
-   * Disagreements between vocabularies about {@code type} (scanner rule R30): two roles, or
-   * identifier members that differ.
+   * The stable name a command or domain event type declares ({@code
+   * specs/024-stable-message-names}): a command's from Saga Forge's {@code @Command(name = ...)}
+   * only, an event's from the first vocabulary that names it.
+   *
+   * @param type any class
+   * @return the declared name, or empty if none is declared
+   */
+  public Optional<String> declaredMessageName(Class<?> type) {
+    List<String> names = nameAnswers.get(type);
+    return names.isEmpty() ? Optional.empty() : Optional.of(names.get(0));
+  }
+
+  /**
+   * The stable name of a message type ({@code specs/024-stable-message-names}): its {@linkplain
+   * #declaredMessageName declared name}, else its fully qualified class name. Saga Forge stores it
+   * as the payload type of the type's messages, and hashes a command's name into its {@code
+   * CommandId}. Framework types (deadlines, outcome events, {@code CommandFailed}) declare none.
+   *
+   * @param type any class
+   * @return the name to store for {@code type}
+   */
+  public String messageName(Class<?> type) {
+    return declaredMessageName(type).orElseGet(type::getName);
+  }
+
+  /**
+   * Disagreements between vocabularies about {@code type} (scanner rule R30): two roles, identifier
+   * members that differ, or two declared names (024).
    *
    * @param type any class
    * @return one text per disagreement, empty when the vocabularies agree
@@ -318,7 +358,20 @@ public final class DomainTypes {
     List<String> conflicts = new ArrayList<>();
     roleConflict(type).ifPresent(conflicts::add);
     identifierConflict(type).ifPresent(conflicts::add);
+    nameConflict(type).ifPresent(conflicts::add);
     return List.copyOf(conflicts);
+  }
+
+  private Optional<String> nameConflict(Class<?> type) {
+    List<String> names = nameAnswers.get(type);
+    if (names.size() < 2) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        type.getSimpleName()
+            + " declares different names: '"
+            + String.join("', '", names)
+            + "'; vocabularies that name a type must agree");
   }
 
   private Optional<String> roleConflict(Class<?> type) {

@@ -44,6 +44,7 @@ nav:
   - Spring context tests: spring-context-tests.md
   - Operations: operations.md
   - Database schema: schema.md
+  - Renaming and moving types: renaming.md
   - Limitations: limitations.md
   - Javadoc: https://javadoc.io/doc/io.github.gkosharovdev/saga-forge-core
 markdown_extensions:

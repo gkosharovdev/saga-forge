@@ -38,7 +38,12 @@ import org.jmolecules.ddd.types.AggregateRoot;
  * not recognised; an outbox command keeps Saga Forge's {@code @Command(delivery = OUTBOX)} beside
  * jMolecules' {@code @Command}.
  *
- * <p>Stateless; thread-safe.
+ * <p>A resolver made by {@link #withEventNames()} also reads the stable name of a domain event
+ * ({@code specs/024-stable-message-names}) from jMolecules' {@code @DomainEvent(namespace, name)}:
+ * {@code namespace.name}, or {@code name} alone without a namespace. A command's name comes only
+ * from Saga Forge's {@code @Command(name = ...)}; jMolecules' {@code @Command(name)} is not read.
+ *
+ * <p>Immutable; thread-safe.
  */
 public final class JMoleculesDomainTypeResolver implements DomainTypeResolver {
 
@@ -59,14 +64,23 @@ public final class JMoleculesDomainTypeResolver implements DomainTypeResolver {
   private final OptionalMarker deprecatedCommand;
   private final OptionalMarker commandHandler;
   private final OptionalMarker deprecatedCommandHandler;
+  private final boolean eventNames;
 
-  /** A resolver probing the optional jMolecules artifacts with this class's class loader. */
+  /**
+   * A resolver probing the optional jMolecules artifacts with this class's class loader. It reads
+   * no event names, so every event keeps its class name as its stable name.
+   */
   public JMoleculesDomainTypeResolver() {
     this(JMoleculesDomainTypeResolver.class.getClassLoader());
   }
 
   /** A resolver probing the optional jMolecules artifacts with {@code loader}. */
   JMoleculesDomainTypeResolver(ClassLoader loader) {
+    this(loader, false);
+  }
+
+  private JMoleculesDomainTypeResolver(ClassLoader loader, boolean eventNames) {
+    this.eventNames = eventNames;
     this.eventAnnotation =
         OptionalMarker.named("org.jmolecules.event.annotation.DomainEvent", loader);
     this.eventType = OptionalMarker.named("org.jmolecules.event.types.DomainEvent", loader);
@@ -79,9 +93,49 @@ public final class JMoleculesDomainTypeResolver implements DomainTypeResolver {
         OptionalMarker.named("org.jmolecules.architecture.cqrs.annotation.CommandHandler", loader);
   }
 
+  /**
+   * A resolver that also reads the stable name of each domain event from jMolecules'
+   * {@code @DomainEvent(namespace, name)} ({@code specs/024-stable-message-names}). Opt in only for
+   * events whose declared jMolecules name is meant as their stored name: an event that declares one
+   * is stored under it from then on, which an older release of the application cannot read.
+   *
+   * @return a new resolver reading event names
+   */
+  public static JMoleculesDomainTypeResolver withEventNames() {
+    return new JMoleculesDomainTypeResolver(
+        JMoleculesDomainTypeResolver.class.getClassLoader(), true);
+  }
+
+  /**
+   * @return whether this resolver reads event names from jMolecules' {@code @DomainEvent}
+   */
+  public boolean readsEventNames() {
+    return eventNames;
+  }
+
   @Override
   public String name() {
     return NAME;
+  }
+
+  /**
+   * The name jMolecules' {@code @DomainEvent} declares, when this resolver {@linkplain
+   * #withEventNames() reads event names}: {@code namespace.name}, or {@code name} without a
+   * namespace; empty when no name is declared (a namespace alone names nothing).
+   */
+  @Override
+  public Optional<String> messageName(Class<?> type) {
+    if (!eventNames) {
+      return Optional.empty();
+    }
+    return eventAnnotation
+        .attribute(type, "name")
+        .map(
+            name ->
+                eventAnnotation
+                    .attribute(type, "namespace")
+                    .map(namespace -> namespace + "." + name)
+                    .orElse(name));
   }
 
   @Override

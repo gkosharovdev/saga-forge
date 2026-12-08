@@ -508,7 +508,7 @@ final class UnitOfWork implements BoundUnitOfWork {
   @Override
   public CommandId nextCommandId(Class<?> commandType) {
     return commandIds == null
-        ? CommandId.unscoped(commandType.getName())
+        ? CommandId.unscoped(DomainTypes.builtIn().messageName(commandType))
         : commandIds.next(commandType);
   }
 

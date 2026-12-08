@@ -53,6 +53,13 @@ Further constraints of the model:
   instance waits for the leader's next poll (G-023-06). Messages are redelivered or discarded one at a time
   (G-023-07).
 
+- **Renaming and moving types** (see [Renaming and moving types](renaming.md)): a type has one `name`, there are no
+  aliases (G-024-01); renaming a `@SagaStep` method, an association property or a payload field is still a data change
+  (G-024-02). An event with a declared name outside the model and the scanned packages is unreadable after a restart
+  (G-024-04). A stored payload type that no longer resolves is noticed when its message is set aside, not at startup
+  (G-024-06). A new name needs two deploys during a rolling deploy (G-024-10). jMolecules command names are not read
+  (G-024-09).
+
 - **jMolecules domains** (see [Vocabularies](vocabularies.md)): an outbox command still needs Saga Forge's
   `@Command(delivery = OUTBOX)` beside jMolecules' `@Command` (G-016-01); a fixture test sees no Spring-published
   events, so a Spring Data aggregate's `@DomainEvents` need an event source registered in the test (G-016-02); a

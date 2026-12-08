@@ -15,6 +15,7 @@ import io.github.gkosharovdev.sagaforge.core.spi.SagaObjectProvider;
 import io.github.gkosharovdev.sagaforge.core.spi.StorageProvider;
 import io.github.gkosharovdev.sagaforge.core.spi.TransactionBoundary;
 import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
+import io.github.gkosharovdev.sagaforge.core.spi.model.MessageTypes;
 import io.github.gkosharovdev.sagaforge.runtime.SagaRuntime;
 import io.github.gkosharovdev.sagaforge.spring.SagaForgeConfigurationException;
 import io.github.gkosharovdev.sagaforge.spring.SagaForgeProperties;
@@ -78,6 +79,16 @@ public class SagaRuntimeConfiguration {
         properties.getScanPackages(),
         contributors,
         domainTypes.getIfAvailable(DomainTypes::builtIn));
+  }
+
+  /**
+   * The model's message types by stable name ({@code specs/024-stable-message-names}), which the
+   * message stores read payload types through.
+   */
+  @Bean
+  @ConditionalOnMissingBean
+  public MessageTypes sagaForgeMessageTypes(SagaModelCollector collector) {
+    return collector.collectMessageTypes();
   }
 
   @Bean

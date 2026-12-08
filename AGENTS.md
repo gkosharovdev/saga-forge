@@ -371,6 +371,22 @@
   Spring example `SagaMessagesEndpointWebContainerTest`. Gaps G-023-01 to G-023-08.
 - With 023 (message operations) the whole build, container suites included (`mvn -Pcontainer-tests verify`), passed on
   2026-12-06 (2,789 tests, 0 failures; 11 skipped); the release build `-P release` with Javadoc also passes.
+- Implemented and tested, including container suites, added by `specs/024-stable-message-names` (closes G-ADOPT-21,
+  booking-service SF-28): stable names. `@Command`, `@DomainEvent` and `@Saga` gain `name` (default: the fully qualified
+  class name, so unchanged applications keep every id and stored type). Core `core.spi.model` gains
+  `DomainTypeResolver.messageName` (events only), `DomainTypes.messageName`/`declaredMessageName` (a command's name comes
+  only from Saga Forge's `@Command(name)`, so it agrees with the static `CommandId.keyed`/`ScheduledCommandId.of`),
+  `TypeNames` (`ofSaga`, `MAX_LENGTH`) and `MessageTypes` (name to class; any other value resolved as a class name; a
+  named type reserves its own class name). Scanner rules R35 (format) and R36 (unique among messages, among sagas), R30
+  extended to names; Property 55. The runtime stores saga names as `saga_type`/`source_saga_type` and hashes command
+  names; the transport stores the name as `payload_type` and in command ordering keys and matches budgets by name, then
+  class name; `PostgresMessageStore(DataSource, TransactionBoundary, ClassLoader, MessageTypes)` and
+  `ModulithMessageStore` read through `MessageTypes` (an unresolvable type is set aside). jMolecules:
+  `JMoleculesDomainTypeResolver.withEventNames()` reads `@DomainEvent(namespace, name)`, starter
+  `saga-forge.jmolecules.event-names` (default `false`). The starter registers a `MessageTypes` bean (model, named
+  messages in the scanned packages, contributors). No schema change. Guide page `docs/guide/renaming.md`.
+- With 024 (stable names) the whole build, container suites included (`mvn -Pcontainer-tests verify`), passed on
+  2026-12-08 (2,813 tests, 0 failures; 11 skipped); the release build `-P release` with Javadoc also passes.
 - Released to Maven Central (memory.md DEC-REL-01): Apache-2.0, `release` profile in the root POM, `release.yml`
   publishes on a `vX.Y.Z` tag. Published: core, runtime, test, transport-inmemory, storage-postgres, starter (plus the
   test jars of core, runtime and the transport). Keep the release build green: `mvn -P release -Dgpg.skip -DskipTests
@@ -635,6 +651,12 @@
   non-primary `Clock` ignores the test clock (G-020-07); `@Async` listeners need a `SyncTaskExecutor` (G-020-08); a reset
   restarts ids that stand-ins may key by (G-020-09); the starter's outbox post-processor strips a combined
   dispatcher-and-outbox bean (G-020-10). Never add an in-memory storage outside test scope (DEC-020-01).
+
+- Stable names (024), see memory.md G-024-01 to G-024-11: no aliases (G-024-01); step method names are still stored
+  (G-024-02); the scanner accepts same-named step overloads (G-024-03); named events outside the model and scanned
+  packages are unreadable after a restart (G-024-04); hand-assembled hosts pass `MessageTypes` (G-024-05). Compute every
+  stored or hashed type value through `DomainTypes.messageName` or `TypeNames.ofSaga`, never `Class.getName()`, and read
+  payload types through `MessageTypes`.
 
 - Versioned schema migrations (018), see memory.md G-018-01 to G-018-08: Flyway only, no Liquibase (G-018-01);
   detection cannot see data rewrites (G-018-02); snapshots taken on Postgres 16 (G-018-03); rolling-deploy compatibility

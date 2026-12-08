@@ -394,12 +394,12 @@ final class LoopBackTransport implements EventDispatcher, Outbox {
     }
   }
 
-  private static String typeOf(Object queued) {
+  private String typeOf(Object queued) {
     Object payload =
         queued instanceof QueuedCommand command
             ? command.command().command()
             : ((EventDelivery) queued).event();
-    return payload.getClass().getName();
+    return domainTypes.messageName(payload.getClass());
   }
 
   private void report(HandlingReport report) {

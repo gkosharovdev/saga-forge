@@ -1,5 +1,6 @@
 package io.github.gkosharovdev.sagaforge.core.command;
 
+import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -29,7 +30,8 @@ import java.util.UUID;
  * @param sagaId the saga instance; non-blank if {@code sagaScoped}, otherwise {@code null}
  * @param stepName the step that sent the command; non-blank if {@code sagaScoped}, otherwise {@code
  *     null}
- * @param commandType fully qualified class name of the command; non-blank
+ * @param commandType the command type's stable name: its {@code @Command(name = ...)}, else its
+ *     fully qualified class name ({@code specs/024-stable-message-names}); non-blank
  * @param ordinal 1-based position among commands of {@code commandType} sent by that step run if
  *     {@code sagaScoped}, otherwise 0
  * @param value the identity value; non-blank
@@ -154,13 +156,16 @@ public record CommandId(
    * idempotency keys depend on it:
    *
    * <pre>
-   * name  = utf8(commandType.getName()) 0x00 ( decimal(len(utf8(part))) ':' utf8(part) )*
+   * name  = utf8(commandName) 0x00 ( decimal(len(utf8(part))) ':' utf8(part) )*
    * value = UUID.nameUUIDFromBytes(namespace ++ name)    (a version 3 UUID, lower case)
    * </pre>
    *
    * <p>where {@code namespace} is the 16 bytes {@code 0xFF} followed by the ASCII text {@code
    * sagaforge-keyed}. Length prefixes keep the part list unambiguous, and the namespace keeps keyed
-   * values apart from saga-position values ({@link #of(String, String, String, int)}).
+   * values apart from saga-position values ({@link #of(String, String, String, int)}). {@code
+   * commandName} is the type's stable name ({@code specs/024-stable-message-names}): its declared
+   * {@code @Command(name = ...)}, else its fully qualified class name, so the value survives a move
+   * of the class that keeps the old class name as its name.
    *
    * @param commandType the command's class; non-null
    * @param key the sender's key; non-null
@@ -174,9 +179,10 @@ public record CommandId(
     if (key == null) {
       throw new IllegalArgumentException("key must not be null");
     }
+    String commandName = DomainTypes.builtIn().messageName(commandType);
     ByteArrayOutputStream name = new ByteArrayOutputStream();
     name.writeBytes(KEYED_NAMESPACE);
-    name.writeBytes(commandType.getName().getBytes(StandardCharsets.UTF_8));
+    name.writeBytes(commandName.getBytes(StandardCharsets.UTF_8));
     name.write(0);
     for (String part : key.parts()) {
       byte[] bytes = part.getBytes(StandardCharsets.UTF_8);
@@ -185,7 +191,7 @@ public record CommandId(
       name.writeBytes(bytes);
     }
     String value = UUID.nameUUIDFromBytes(name.toByteArray()).toString();
-    return new CommandId(null, null, commandType.getName(), 0, value, false, true);
+    return new CommandId(null, null, commandName, 0, value, false, true);
   }
 
   /**
