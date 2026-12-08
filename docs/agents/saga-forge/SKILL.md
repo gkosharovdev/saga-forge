@@ -5,7 +5,7 @@ description: Write, change, test and debug Saga Forge sagas (io.github.gkosharov
 
 # Saga Forge
 
-Saga Forge 0.7.0: Java 21, Spring Boot 4.1, Postgres storage, in-memory transport (no broker). Annotations are in
+Saga Forge 0.8.0: Java 21, Spring Boot 4.1, Postgres storage, in-memory transport (no broker). Annotations are in
 `io.github.gkosharovdev.sagaforge.core.annotation`; `CommandGateway`/`CommandId`/`IdempotencyKey` in `core.command`; `DomainEvents`/
 `EventPublisher` in `core.event`; `SagaContext` in `core.lifecycle`; `CompensationTrigger` in `core.compensation`;
 `TransientFailure`/`FinalFailure`/`FailureClassifier`/`ExceptionTypeClassifier` in `core.failure`; `CommandFailed` in
