@@ -4,6 +4,7 @@ import io.github.gkosharovdev.sagaforge.core.annotation.AggregateLoader;
 import io.github.gkosharovdev.sagaforge.core.annotation.AggregateSaver;
 import io.github.gkosharovdev.sagaforge.core.annotation.Saga;
 import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
+import io.github.gkosharovdev.sagaforge.core.spi.model.MessageTypes;
 import io.github.gkosharovdev.sagaforge.spring.SagaForgeConfigurationException;
 import java.lang.System.Logger.Level;
 import java.util.ArrayList;
@@ -85,6 +86,33 @@ public final class SagaModelCollector {
     return List.copyOf(ordered);
   }
 
+  /**
+   * The message types the application's message stores read by stable name ({@code
+   * specs/024-stable-message-names}): the commands and events reached from the {@linkplain
+   * #collect() model}, plus every command and domain event in the scanned packages, or contributed,
+   * that declares a name (an event no saga takes is still stored, and must still be read).
+   *
+   * @return the registry
+   * @throws SagaForgeConfigurationException if two message types share a name (rule R36)
+   */
+  public MessageTypes collectMessageTypes() {
+    Set<Class<?>> classes = new LinkedHashSet<>(collect());
+    Set<String> packages = new LinkedHashSet<>(extraPackages);
+    if (AutoConfigurationPackages.has(beanFactory)) {
+      packages.addAll(AutoConfigurationPackages.get(beanFactory));
+    }
+    packages.forEach(name -> classes.addAll(scan(name, new NamedMessageFilter(classLoader()))));
+    contributors.orderedStream().forEach(contributor -> classes.addAll(contributor.classes()));
+    try {
+      return MessageTypes.of(domainTypes, classes);
+    } catch (IllegalArgumentException duplicate) {
+      throw new SagaForgeConfigurationException(
+          "Saga Forge message types share a name: " + duplicate.getMessage(),
+          "Give each command and event its own name with @Command(name = ...) or"
+              + " @DomainEvent(name = ...).");
+    }
+  }
+
   private int rank(Class<?> type) {
     if (type.isAnnotationPresent(Saga.class)) {
       return 0;
@@ -151,6 +179,11 @@ public final class SagaModelCollector {
   }
 
   private List<Class<?>> scan(String basePackage) {
+    ClassLoader loader = classLoader();
+    return scan(basePackage, new SagaTypeFilter(), new DomainTypeFilter(loader));
+  }
+
+  private List<Class<?>> scan(String basePackage, TypeFilter... filters) {
     ClassPathScanningCandidateComponentProvider scanner =
         new ClassPathScanningCandidateComponentProvider(false) {
           @Override
@@ -160,8 +193,9 @@ public final class SagaModelCollector {
           }
         };
     ClassLoader loader = classLoader();
-    scanner.addIncludeFilter(new SagaTypeFilter());
-    scanner.addIncludeFilter(new DomainTypeFilter(loader));
+    for (TypeFilter filter : filters) {
+      scanner.addIncludeFilter(filter);
+    }
     List<Class<?>> classes = new ArrayList<>();
     for (var candidate : scanner.findCandidateComponents(basePackage)) {
       try {
@@ -221,6 +255,30 @@ public final class SagaModelCollector {
       }
       try {
         return isModelClass(ClassUtils.forName(reader.getClassMetadata().getClassName(), loader));
+      } catch (ClassNotFoundException | LinkageError unloadable) {
+        return false;
+      }
+    }
+  }
+
+  /** Matches commands and domain events that declare a stable name (024), in every vocabulary. */
+  private final class NamedMessageFilter implements TypeFilter {
+
+    private final ClassLoader loader;
+
+    private NamedMessageFilter(ClassLoader loader) {
+      this.loader = loader;
+    }
+
+    @Override
+    public boolean match(MetadataReader reader, MetadataReaderFactory factory) {
+      if (reader.getClassMetadata().isAnnotation() || reader.getClassMetadata().isInterface()) {
+        return false;
+      }
+      try {
+        Class<?> type = ClassUtils.forName(reader.getClassMetadata().getClassName(), loader);
+        return (domainTypes.isCommand(type) || domainTypes.isDomainEvent(type))
+            && domainTypes.declaredMessageName(type).isPresent();
       } catch (ClassNotFoundException | LinkageError unloadable) {
         return false;
       }

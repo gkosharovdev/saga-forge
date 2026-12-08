@@ -90,6 +90,27 @@ final class SagaForgeAnnotations implements DomainTypeResolver {
     return AGGREGATE_IDENTIFIER.display() + " field";
   }
 
+  /**
+   * The name a {@code @DomainEvent} or {@code @Command} type declares ({@code
+   * specs/024-stable-message-names}); empty when it declares none or is neither.
+   */
+  @Override
+  public Optional<String> messageName(Class<?> type) {
+    DomainEvent event = type.getAnnotation(DomainEvent.class);
+    if (event != null && !event.name().isEmpty()) {
+      return Optional.of(event.name());
+    }
+    return commandName(type);
+  }
+
+  /** The name a {@code @Command} type declares; empty for any other type or none declared. */
+  static Optional<String> commandName(Class<?> type) {
+    Command command = type.getAnnotation(Command.class);
+    return command == null || command.name().isEmpty()
+        ? Optional.empty()
+        : Optional.of(command.name());
+  }
+
   /** The delivery a {@code @Command} type declares; {@code IN_UNIT_OF_WORK} for any other type. */
   static CommandDelivery delivery(Class<?> commandType) {
     Command command = commandType.getAnnotation(Command.class);

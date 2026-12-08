@@ -24,6 +24,7 @@ Requires Java 21 and Spring Boot 4.1.
 | Domain events as Spring application events | every recorded event, and every `EventPublisher` publication, published inside its transaction (`application-events.mode=in-transaction`) | set `saga-forge.application-events.mode` |
 | Spring events to sagas | an event published through `ApplicationEventPublisher` whose type a saga has a step for is stored for sagas in the publishing transaction | `saga-forge.application-events.inbound.enabled=false` |
 | Vocabularies of domain markers | Saga Forge's annotations, plus jMolecules' markers when `saga-forge-jmolecules` is on the class path; every `DomainTypeResolver` bean adds one | `DomainTypes`; `saga-forge.jmolecules.enabled=false` |
+| Message types by stable name | one `MessageTypes` bean: the model's commands and events, plus every command and event in the scanned packages that declares a name; the Postgres and Spring Modulith message stores read payload types through it. Two types with one name fail startup | `MessageTypes` |
 | Aggregate event sources | every `AggregateEventSource` bean, asked in `@Order` order after each aggregate command handler; none by default (Spring Data `@DomainEvents` reach sagas through the inbound route) | — (define or omit the beans) |
 | Lifecycle | the runtime starts after the context refreshed, then the transport; on shutdown the transport stops first | — |
 | Spring Modulith | with its event publication registry present, the transport stores its messages there: one outbox | `saga-forge.transport.modulith-interop=false` |
@@ -363,6 +364,7 @@ instance delivers.
 | `saga-forge.storage.postgres.migration.baseline-version` | unset | The version (1 to 6) an existing database without Saga Forge's history is at; replaces detection. |
 | `saga-forge.runtime.max-total-retry-backoff` | `30s` | Longest total wait a step's `@RetryPolicy` may add up to; a longer policy fails startup. |
 | `saga-forge.jmolecules.enabled` | `true` | Whether jMolecules' aggregate, event, command and command handler markers are recognised when `saga-forge-jmolecules` is on the class path. |
+| `saga-forge.jmolecules.event-names` | `false` | Whether a jMolecules `@DomainEvent(namespace, name)` gives the event its stable name, stored in place of its class name. Off by default, so every event keeps its class name. |
 | `saga-forge.outcome-events.enabled` | `true` | Whether a saga that ends records an outcome event (`SagaCompleted`, `SagaFailed` or `SagaCompensated`) with its last unit of work. |
 | `saga-forge.command-failed-events.enabled` | `true` | Whether an outbox command sent outside any saga that fails for good is announced as a `CommandFailed` event, in the transaction that sets it aside. |
 | `saga-forge.failures.final-types` | (none) | Exception class names classified final wherever they appear in a failure's cause chain (subclasses included): an outbox command is not retried, a step's `@RetryPolicy` stops. Each must be a `Throwable` that is not an `Error`; a type may not be in both lists. |

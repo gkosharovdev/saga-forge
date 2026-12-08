@@ -2,7 +2,20 @@
 
 All notable changes to Saga Forge. Versions follow the `vX.Y.Z` release tags.
 
-## 0.8.0 (unreleased)
+## 0.9.0 (unreleased)
+
+### Added
+
+- **Stable message names** (`specs/024-stable-message-names`, booking-service SF-28). `@Command`, `@DomainEvent` and
+  `@Saga` gain `name`, defaulting to the fully qualified class name, so an unchanged application computes the same
+  `CommandId`s, `ScheduledCommandId`s and stored types as before. A class moved with its old class name as `name`
+  keeps its scheduled commands (cancel, reschedule), keyed deduplication, stored messages and running saga instances.
+  Stored payload types are read through `core.spi.model.MessageTypes` (the starter registers one bean; hand-assembled
+  hosts pass it to the new `PostgresMessageStore` constructor). Rules R35 (name format) and R36 (unique names; startup
+  fails naming both types); vocabularies that name one type must agree (R30). jMolecules events take
+  `@DomainEvent(namespace, name)` with `saga-forge.jmolecules.event-names=true`. Guide page "Renaming and moving types".
+
+## 0.8.0
 
 ### Added
 

@@ -3,6 +3,7 @@ package io.github.gkosharovdev.sagaforge.spring.storage;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaContextStore;
 import io.github.gkosharovdev.sagaforge.core.spi.StorageProvider;
 import io.github.gkosharovdev.sagaforge.core.spi.TransactionBoundary;
+import io.github.gkosharovdev.sagaforge.core.spi.model.MessageTypes;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageStore;
 import io.github.gkosharovdev.sagaforge.spring.SagaForgeProperties;
 import io.github.gkosharovdev.sagaforge.spring.SpringTransactionConfiguration;
@@ -103,8 +104,14 @@ public class PostgresStorageConfiguration {
   @Bean
   @ConditionalOnMissingBean(MessageStore.class)
   public PostgresMessageStore sagaForgeMessageStore(
-      DataSource dataSource, TransactionBoundary transactions, SchemaInitializer schema) {
+      DataSource dataSource,
+      TransactionBoundary transactions,
+      SchemaInitializer schema,
+      ObjectProvider<MessageTypes> messageTypes) {
     return new PostgresMessageStore(
-        dataSource, transactions, PostgresStorageConfiguration.class.getClassLoader());
+        dataSource,
+        transactions,
+        PostgresStorageConfiguration.class.getClassLoader(),
+        messageTypes.getIfAvailable(MessageTypes::none));
   }
 }

@@ -28,6 +28,8 @@ startup error → fix: https://github.com/gkosharovdev/saga-forge/blob/master/do
 - A policy outside a saga that may run again for one event sends with a key: `commandGateway.send(command,
   IdempotencyKey.of(...))` or `schedule(command, at, key)`; the outbox command is stored and handled once while retained,
   and `reschedule`/`cancel` take `ScheduledCommandId.of(Type.class, key)`.
+- Moving or renaming a `@Command`, `@DomainEvent` or `@Saga` class: keep its old fully qualified class name as `name`
+  on the moved class; otherwise scheduled commands, keyed sends, stored messages and running instances are orphaned.
 - Business failures are events handled by a `@StartCompensation` step; undo steps with
   `@SagaCompensation(forStep = "<step method name>")`. A `FinalFailure` compensates only after an earlier unit of work
   of the instance committed; otherwise the saga ends `FAILED`.

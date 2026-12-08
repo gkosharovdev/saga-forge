@@ -3,6 +3,7 @@ package io.github.gkosharovdev.sagaforge.runtime.internal;
 import io.github.gkosharovdev.sagaforge.core.annotation.DeadlineExpired;
 import io.github.gkosharovdev.sagaforge.core.annotation.Saga;
 import io.github.gkosharovdev.sagaforge.core.annotation.SagaStep;
+import io.github.gkosharovdev.sagaforge.core.spi.model.TypeNames;
 import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -49,7 +50,7 @@ public final class EventSubscriptions {
         }
         byEvent
             .computeIfAbsent(method.getParameterTypes()[0], event -> new LinkedHashSet<>())
-            .add(type.getName());
+            .add(TypeNames.ofSaga(type));
       }
     }
     Map<Class<?>, Set<String>> frozen = new LinkedHashMap<>();
@@ -66,7 +67,7 @@ public final class EventSubscriptions {
 
   /**
    * @param eventClass the exact class of a recorded event
-   * @param owningSagaType the fully qualified name of the saga type that recorded it
+   * @param owningSagaType the stable name of the saga type that recorded it
    * @return {@code true} if a saga type other than {@code owningSagaType} has a step for {@code
    *     eventClass}
    */

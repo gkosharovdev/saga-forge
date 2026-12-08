@@ -405,6 +405,20 @@ public class SagaForgeProperties {
     public void setEnabled(boolean enabled) {
       this.enabled = enabled;
     }
+
+    /**
+     * Whether a jMolecules domain event's namespace and name become its stable message name. Off by
+     * default, since turning it on changes the payload type stored for such events.
+     */
+    private boolean eventNames;
+
+    public boolean isEventNames() {
+      return eventNames;
+    }
+
+    public void setEventNames(boolean eventNames) {
+      this.eventNames = eventNames;
+    }
   }
 
   /** {@code saga-forge.storage.*}. */

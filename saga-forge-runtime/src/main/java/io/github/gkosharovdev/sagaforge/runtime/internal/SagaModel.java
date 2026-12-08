@@ -12,6 +12,7 @@ import io.github.gkosharovdev.sagaforge.core.compensation.CompensationTrigger;
 import io.github.gkosharovdev.sagaforge.core.deadline.DeadlineReached;
 import io.github.gkosharovdev.sagaforge.core.lifecycle.SagaContext;
 import io.github.gkosharovdev.sagaforge.core.metadata.SagaMetadata;
+import io.github.gkosharovdev.sagaforge.core.spi.model.TypeNames;
 import io.github.gkosharovdev.sagaforge.runtime.internal.Reflection.PropertyReader;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
@@ -86,6 +87,7 @@ final class SagaModel {
       String sagaId, SagaContext context, CommandGateway gateway, SagaMetadata metadata) {}
 
   private final Class<?> type;
+  private final String typeName;
   private final List<Step> steps;
   private final Map<Class<?>, Step> stepsByEventType;
   private final Map<String, Step> stepsByDeadline;
@@ -101,6 +103,7 @@ final class SagaModel {
 
   private SagaModel(Class<?> type, List<Step> steps, DeadlineModel deadlines) {
     this.type = type;
+    this.typeName = TypeNames.ofSaga(type);
     this.steps = List.copyOf(steps);
     this.deadlines = deadlines;
     this.compensationsByStep = compensations(type);
@@ -160,9 +163,12 @@ final class SagaModel {
     return type;
   }
 
-  /** The fully qualified saga class name, as stored in {@code SagaInstance.sagaType}. */
+  /**
+   * The saga type's stable name, as stored in {@code SagaInstance.sagaType}: its {@code @Saga(name
+   * = ...)}, else its fully qualified class name ({@code specs/024-stable-message-names}).
+   */
   String typeName() {
-    return type.getName();
+    return typeName;
   }
 
   /** The step reacting to exactly {@code eventType}, if any. */

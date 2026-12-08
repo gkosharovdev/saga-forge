@@ -650,7 +650,9 @@ public final class Relay {
    */
   private void commandFailed(
       StoredMessage message, Throwable failure, TransportInstrumentation.Delivery span) {
-    CommandRetryBudgets.Budget budget = budgets.budgetFor(message.payloadType());
+    CommandRetryBudgets.Budget budget =
+        budgets.budgetFor(
+            message.payloadType(), message.payload() == null ? null : message.payload().getClass());
     ClassifiedFailure classified = failureClassifiers.classify(failure, budget.retryOn());
     span.classified(classified);
     boolean isFinal = classified.classification() == FailureClassification.FINAL;

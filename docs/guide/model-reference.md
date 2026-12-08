@@ -30,7 +30,11 @@ Other types a model uses:
 - **Construction**: a no-argument constructor (any visibility), or, with the starter, a prototype-scoped bean
   (`@Scope("prototype")`) to inject collaborators. A new saga object is created for every unit of work, so keep no
   state in plain fields: use `SagaContext`.
-- **Attributes**: none.
+- **Attributes**:
+
+  | Attribute | Type | Default | Meaning |
+  |---|---|---|---|
+  | `name` | `String` | `""` (the fully qualified class name) | the saga type's stable name, stored as the saga type of its instances and carried by its messages, deadlines and outcome events. Set it to the old class name before moving or renaming the class; see [Renaming and moving types](renaming.md). Valid names (R35), unique among sagas (R36). |
 - **Optional fields, recognized by declared type, no annotation**: at most one `SagaContext` field (R7) and at most one
   `CommandGateway` field (R11). The runtime sets them.
 - **Never** declare a `@CommandHandler` on a saga (R10).
@@ -156,6 +160,7 @@ Other types a model uses:
   |---|---|---|---|
   | `delivery` | `CommandDelivery` | `IN_UNIT_OF_WORK` | `IN_UNIT_OF_WORK`: the handler runs synchronously inside the sender's unit of work; its failure rolls the step back. `OUTBOX`: the command is stored with the sender's unit of work and handled after it commits, in a unit of work of its own; its failure does not roll the step back. An `OUTBOX` command must have a handler among the registered classes (R23) and needs an outbox that stores commands (the in-memory transport's does). |
   | `retry` | `RetryPolicy[]` | `{}` | an `OUTBOX` command's own retry budget, at most one policy (R34), replacing the transport's `max-attempts` and backoff for this type; see [Failure classification](failure-classification.md). |
+  | `name` | `String` | `""` (the fully qualified class name) | the command's stable name: stored as its messages' payload type, hashed into its `CommandId` and `ScheduledCommandId`, carried by `CommandFailed`. Set it to the old class name before moving or renaming the class; see [Renaming and moving types](renaming.md). Valid names (R35), unique among commands and events (R36). |
 
 ### `@CommandHandler`
 
@@ -195,6 +200,7 @@ Other types a model uses:
   | Attribute | Type | Default | Meaning |
   |---|---|---|---|
   | `aggregate` | `Class<?>` | required | the `@Aggregate` type this event is about (R16). A marker aggregate class with just an identifier is fine when the state lives elsewhere (`Payment` in the examples). |
+  | `name` | `String` | `""` (the fully qualified class name) | the event's stable name, stored as its messages' payload type. See [Renaming and moving types](renaming.md). Valid names (R35), unique among commands and events (R36). |
 
 ### `@AggregateLoader`
 

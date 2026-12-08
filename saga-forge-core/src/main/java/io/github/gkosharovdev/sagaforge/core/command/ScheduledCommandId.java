@@ -24,7 +24,9 @@ public record ScheduledCommandId(String value) {
    * java.time.Instant, IdempotencyKey)}, computed from its type and key, so a sender can
    * {@linkplain CommandGateway#reschedule(ScheduledCommandId, java.time.Instant) reschedule} or
    * {@linkplain CommandGateway#cancel(ScheduledCommandId) cancel} it without keeping the returned
-   * handle ({@code specs/021-sender-command-identity}).
+   * handle ({@code specs/021-sender-command-identity}). The handle depends on the type's stable
+   * name, not its class ({@code specs/024-stable-message-names}): a class moved with its old class
+   * name as {@code @Command(name = ...)} computes the handle it had before the move.
    *
    * @param commandType the command's class; non-null
    * @param key the key it was scheduled with; non-null

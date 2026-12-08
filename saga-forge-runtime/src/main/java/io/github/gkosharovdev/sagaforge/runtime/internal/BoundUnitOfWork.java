@@ -7,6 +7,7 @@ import io.github.gkosharovdev.sagaforge.core.spi.DomainEventRecorder;
 import io.github.gkosharovdev.sagaforge.core.spi.DomainEventScope;
 import io.github.gkosharovdev.sagaforge.core.spi.OutgoingCommand;
 import io.github.gkosharovdev.sagaforge.core.spi.ScheduledMessage;
+import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
 import java.time.Instant;
 import java.util.Optional;
 
@@ -35,7 +36,7 @@ interface BoundUnitOfWork extends DomainEventRecorder {
    * CommandId#unscoped(String) unscoped} identity.
    */
   default CommandId nextCommandId(Class<?> commandType) {
-    return CommandId.unscoped(commandType.getName());
+    return CommandId.unscoped(DomainTypes.builtIn().messageName(commandType));
   }
 
   /**

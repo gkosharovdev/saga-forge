@@ -63,16 +63,33 @@ final class CommandRetryBudgets {
   }
 
   /**
-   * @param commandType the command's class name, as stored on its message
+   * @param commandType the command's stored payload type: its stable name ({@code
+   *     specs/024-stable-message-names}), which is its class name unless it declares one
    * @return its budget; the global one for an unknown or unloadable class without an override
    */
   Budget budgetFor(String commandType) {
-    return cache.computeIfAbsent(commandType, this::resolve);
+    return budgetFor(commandType, null);
   }
 
-  private Budget resolve(String commandType) {
-    Optional<RetryPolicy> declared = declared(commandType);
+  /**
+   * @param commandType the command's stored payload type
+   * @param commandClass the class of the decoded payload, or {@code null} to load {@code
+   *     commandType} as a class name
+   * @return its budget; a host override may name the type by its stable name or its class name
+   */
+  Budget budgetFor(String commandType, Class<?> commandClass) {
+    return cache.computeIfAbsent(commandType, name -> resolve(name, commandClass));
+  }
+
+  private Budget resolve(String commandType, Class<?> knownClass) {
+    Optional<Class<?>> commandClass =
+        knownClass != null ? Optional.of(knownClass) : load(commandType);
+    Optional<RetryPolicy> declared =
+        commandClass.flatMap(type -> domainTypes.commandRetry(type).stream().findFirst());
     CommandRetrySettings override = settings.commandRetry().get(commandType);
+    if (override == null && commandClass.isPresent()) {
+      override = settings.commandRetry().get(commandClass.get().getName());
+    }
     List<Class<? extends Throwable>> retryOn =
         declared
             .map(policy -> List.<Class<? extends Throwable>>of(policy.retryOn()))
@@ -109,11 +126,10 @@ final class CommandRetryBudgets {
     return new Budget(maxAttempts, initial, multiplier, max, true, retryOn);
   }
 
-  private Optional<RetryPolicy> declared(String commandType) {
+  private static Optional<Class<?>> load(String commandType) {
     try {
-      Class<?> type =
-          Class.forName(commandType, false, Thread.currentThread().getContextClassLoader());
-      return domainTypes.commandRetry(type).stream().findFirst();
+      return Optional.of(
+          Class.forName(commandType, false, Thread.currentThread().getContextClassLoader()));
     } catch (ClassNotFoundException | LinkageError unloadable) {
       return Optional.empty();
     }

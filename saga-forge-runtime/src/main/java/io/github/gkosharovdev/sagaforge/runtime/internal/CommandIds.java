@@ -2,6 +2,7 @@ package io.github.gkosharovdev.sagaforge.runtime.internal;
 
 import io.github.gkosharovdev.sagaforge.core.command.CommandId;
 import io.github.gkosharovdev.sagaforge.core.command.IdempotencyKey;
+import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -66,7 +67,8 @@ final class CommandIds {
    */
   CommandId next(Class<?> commandType) {
     int ordinal = nextOrdinal(commandType);
-    return CommandId.of(sagaId, step, commandType.getName(), ordinal, occurrence);
+    return CommandId.of(
+        sagaId, step, DomainTypes.builtIn().messageName(commandType), ordinal, occurrence);
   }
 
   /**
@@ -92,7 +94,7 @@ final class CommandIds {
       throw new IllegalStateException(
           "No step is running in the unit of work of saga instance " + sagaId);
     }
-    return sentPerType.merge(commandType.getName(), 1, Integer::sum);
+    return sentPerType.merge(DomainTypes.builtIn().messageName(commandType), 1, Integer::sum);
   }
 
   /**
