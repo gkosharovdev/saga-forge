@@ -120,7 +120,7 @@
             <dependency>
                 <groupId>at.yawk.lz4</groupId>
                 <artifactId>lz4-java</artifactId>
-                <version>1.11.4</version>
+                <version>1.15.0</version>
             </dependency>
             <!-- 011: keeps the runtime's transaction boundary in one class (UnitOfWorkBoundaryTest) -->
             <dependency>
