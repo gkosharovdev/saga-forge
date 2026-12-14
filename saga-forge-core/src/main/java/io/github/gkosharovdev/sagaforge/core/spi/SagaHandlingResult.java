@@ -11,7 +11,8 @@ import java.util.List;
  * null} or is non-empty for another outcome, or if {@code outcomeStep} or {@code failure} is
  * present or absent inconsistently with {@code outcome}.
  *
- * @param sagaType fully qualified class name of the {@code @Saga} class; non-null
+ * @param sagaType the saga type's stored name: its {@code @Saga(name)}, or the fully qualified
+ *     class name when it sets none ({@code TypeNames.ofSaga}); non-null
  * @param sagaId the instance; {@code null} for {@link HandlingOutcome#UNMATCHED}, for {@link
  *     HandlingOutcome#DUPLICATE_START} and for a start that raised before its creation write
  * @param outcome what happened; non-null

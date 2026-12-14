@@ -25,8 +25,9 @@ import java.time.Instant;
  *     null}
  * @param attempts for a failure: the attempts made, at least 1; otherwise {@code null}
  * @param at when compensation started
- * @param commandType for {@code COMMAND_FAILED}: the fully qualified class name of the failed
- *     outbox command; otherwise {@code null} ({@code specs/012-outbox-command-failure-feedback})
+ * @param commandType for {@code COMMAND_FAILED}: the stored name ({@code @Command(name)}, else the
+ *     class name) of the failed outbox command; otherwise {@code null} ({@code
+ *     specs/012-outbox-command-failure-feedback})
  * @param deadlineName for {@code DEADLINE_EXPIRED}: the expired deadline; otherwise {@code null}
  *     ({@code specs/017-saga-deadlines})
  * @param operatorRequest for {@code OPERATOR_REQUEST}: who asked and why; otherwise {@code null}

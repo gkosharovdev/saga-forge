@@ -14,7 +14,8 @@ import java.util.Map;
  *     of work, the {@code CommandId} value for a outbox command, a random UUID for an event
  *     published outside any unit of work; non-blank
  * @param kind event or command; non-null
- * @param payloadType fully qualified class name of the payload; non-blank
+ * @param payloadType the payload's stored type: its declared {@code name} ({@code @Command},
+ *     {@code @DomainEvent}), or the fully qualified class name when it sets none; non-blank
  * @param payload the event or command; non-null
  * @param commandId the command's identity; non-null if and only if {@code kind} is {@link
  *     MessageKind#COMMAND}

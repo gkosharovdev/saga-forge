@@ -16,9 +16,17 @@ decouples the stored type from the class.
 | Ordering key | `saga_message_store.ordering_key`: the command's type, or the aggregate (or identifier) class of an event, then the id | as above for commands; aggregate class names for events |
 | Exception types | `failure_cause_type`, `failure_causes`, `last_failure` | the exception's class name |
 | Step names | `saga_instance.steps`, `saga_lifecycle_history.step_name`, outcomes, `@SagaCompensation(forStep)`, a step's `CommandId` (hashed) | the `@SagaStep` method's name |
+| Compensation method names | the `CommandId` of every command a compensation sends (hashed, so `saga_message_store.command_id` and the key a handler passes on), and how the runtime finds the sender of a failed outbox command | the `@SagaCompensation` method's name |
 | Association properties, deadline names, `SagaContext` keys, payload fields | `saga_association`, `open_deadlines`, `saga_context`, the payload JSON | your own strings and field names |
 
 Framework types (`DeadlineReached`, `CommandFailed`, the outcome events) keep their class names; they do not move.
+
+A compensation is recorded under the step it undoes: instances and history name the step, never the compensation
+method, and `Then.expectCompensations` takes method names. The method's name is still stored through the identity of
+the commands it sends (see below).
+
+An outcome listener should compare `sagaType()` with `TypeNames.ofSaga(YourSaga.class)`, not with the class name, so it
+keeps matching after the saga moves under its old name.
 
 ## Renaming or moving a message type
 
@@ -89,8 +97,30 @@ the old class name now and keep it: changing a name later is a data change (belo
     `io.github.gkosharovdev.sagaforge.core.deadline.DeadlineReached`).
 - **Renaming a `@SagaStep` method** of a saga with running instances: the step name is stored with each instance and
   hashed into the step's `CommandId`s. Keep step method names, or let the running instances end first.
+- **Renaming a `@SagaCompensation` method** while an instance is `COMPENSATING` or `COMPENSATION_FAILED`, or while an
+  outbox command the compensation sent is waiting or set aside: a compensation that runs again after the deploy (a
+  resume, a recovery sweep) sends its commands under a new `CommandId`, so a handler that passes the id on as an
+  idempotency key sees a new key; and a failure reported for a command sent under the old name finds no sender and is
+  ignored, so the instance is not marked `COMPENSATION_FAILED`. With no compensation in flight, renaming it is safe.
 - **Renaming an association property or a payload field**: stored associations and payloads keep the old name. A
   payload field missing from a stored message is read as `null`.
+
+### Changing the event a step takes
+
+The runtime routes an event by its exact class to the steps that take it, and stores the step by its method name, not
+by its event type. Changing a step's parameter type, while keeping the method name, therefore:
+
+- leaves running instances alone: their completed steps keep matching by name. A start step runs once per instance,
+  so a new start event type matters only for new instances; one for an association that already has an active
+  instance is a `DUPLICATE_START`, as before.
+- drops events of the old type that are delivered after the deploy. Such an event is still read if its class exists:
+  no step takes it, so it is logged as `saga.event.ignored` and marked consumed, without an error. If its class was
+  deleted, the message cannot be read and is set aside as `UNREADABLE` (see the `sagamessages` endpoint). A start
+  instance left `CREATED` by a crash is adopted only by a redelivery of its start event, so an old-type start event
+  cannot adopt it: the recovery sweep reports it as an abandoned start, or fails it under `AbandonedStartPolicy.FAIL`.
+
+Before such a deploy, check that no message of the old event type waits in the message store:
+`SELECT count(*) FROM saga_message_store WHERE payload_type = '<old event type>' AND status IN ('UNCONSUMED', 'SET_ASIDE')`.
 
 ### During a rolling deploy
 

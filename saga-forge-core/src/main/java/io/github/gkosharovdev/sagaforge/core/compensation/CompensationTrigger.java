@@ -21,11 +21,13 @@ import java.time.Instant;
  * @param stepName the {@code @StartCompensation} step ({@code FAILURE_OUTCOME}, {@code
  *     DEADLINE_EXPIRED}), the step that failed, or the step that sent the failed command ({@code
  *     COMMAND_FAILED}); non-blank
- * @param eventType fully qualified class name of the event the {@code @StartCompensation} step
- *     handled ({@code DeadlineReached} for {@code DEADLINE_EXPIRED}); non-null if and only if
- *     {@code kind} is {@code FAILURE_OUTCOME} or {@code DEADLINE_EXPIRED}
- * @param commandType fully qualified class name of the outbox command that failed; non-null if and
- *     only if {@code kind == COMMAND_FAILED} ({@code specs/012-outbox-command-failure-feedback})
+ * @param eventType stored name ({@code @DomainEvent(name)}, else the class name) of the event the
+ *     {@code @StartCompensation} step handled ({@code DeadlineReached} for {@code
+ *     DEADLINE_EXPIRED}); non-null if and only if {@code kind} is {@code FAILURE_OUTCOME} or {@code
+ *     DEADLINE_EXPIRED}
+ * @param commandType stored name ({@code @Command(name)}, else the class name) of the outbox
+ *     command that failed; non-null if and only if {@code kind == COMMAND_FAILED} ({@code
+ *     specs/012-outbox-command-failure-feedback})
  * @param failure the recorded failure, classified {@code FINAL} for {@code FINAL_FAILURE}, {@code
  *     EXHAUSTED} for {@code RETRIES_EXHAUSTED}, and either for {@code COMMAND_FAILED}; its step is
  *     {@code stepName}; non-null if and only if {@code kind} is a failure kind (not {@code
@@ -160,7 +162,8 @@ public record CompensationTrigger(
 
   /**
    * @param stepName the {@code @StartCompensation} step whose unit of work committed
-   * @param eventType fully qualified class name of the event it handled
+   * @param eventType stored name ({@code @DomainEvent(name)}, else the class name) of the event it
+   *     handled
    * @param at when compensation started
    * @return a {@code FAILURE_OUTCOME} trigger
    */

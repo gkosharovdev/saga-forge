@@ -16,6 +16,7 @@ import io.github.gkosharovdev.sagaforge.core.spi.MetadataAccessor;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaHandlingResult;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaInstance;
 import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
+import io.github.gkosharovdev.sagaforge.core.spi.model.TypeNames;
 import io.github.gkosharovdev.sagaforge.core.telemetry.SagaTelemetrySettings;
 import io.github.gkosharovdev.sagaforge.runtime.RecoverySettings;
 import io.github.gkosharovdev.sagaforge.runtime.SagaRuntime;
@@ -504,7 +505,7 @@ public final class SagaFixture {
     }
     List<SagaInstance> matching =
         storage.all().stream()
-            .filter(instance -> instance.sagaType().equals(sagaType.getName()))
+            .filter(instance -> instance.sagaType().equals(TypeNames.ofSaga(sagaType)))
             .filter(instance -> instance.associations().containsValue(associationValue))
             .toList();
     if (matching.size() > 1) {
@@ -530,18 +531,20 @@ public final class SagaFixture {
    * declared.
    */
   String compensationOf(String sagaType, String step) {
-    return compensations
-        .computeIfAbsent(sagaType, SagaFixture::compensationsOf)
-        .getOrDefault(step, step);
+    return compensations.computeIfAbsent(sagaType, this::compensationsOf).getOrDefault(step, step);
   }
 
-  private static Map<String, String> compensationsOf(String sagaType) {
-    try {
-      ClassLoader loader = Thread.currentThread().getContextClassLoader();
-      return Model.compensations(Class.forName(sagaType, false, loader));
-    } catch (ClassNotFoundException | LinkageError unknown) {
-      return Map.of();
-    }
+  /**
+   * The compensation method names of the saga stored as {@code sagaType}, by the step they undo.
+   * The stored type is the saga's {@code @Saga(name)} when it declares one, so the class is found
+   * through the runtime's registered sagas, not by class name.
+   */
+  private Map<String, String> compensationsOf(String sagaType) {
+    return runtime.sagaTypes().stream()
+        .filter(type -> TypeNames.ofSaga(type).equals(sagaType))
+        .findFirst()
+        .map(Model::compensations)
+        .orElse(Map.of());
   }
 
   private InstanceView view(SagaInstance instance) {

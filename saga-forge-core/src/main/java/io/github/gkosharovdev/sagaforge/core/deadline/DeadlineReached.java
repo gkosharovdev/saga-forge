@@ -15,7 +15,8 @@ import java.time.Instant;
  * <p>The canonical constructor throws {@link IllegalArgumentException} if a component is {@code
  * null} or blank.
  *
- * @param sagaType fully qualified class name of the {@code @Saga}
+ * @param sagaType the saga type's stored name: its {@code @Saga(name)}, or the fully qualified
+ *     class name when it sets none ({@code TypeNames.ofSaga})
  * @param sagaId the saga instance
  * @param deadlineName the deadline's name, as declared by {@code @StartDeadline(name = ...)}
  * @param deadlineId this start of the deadline; equals the id of the stored message. A deadline

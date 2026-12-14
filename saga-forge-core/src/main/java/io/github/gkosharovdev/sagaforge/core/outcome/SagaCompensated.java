@@ -11,7 +11,8 @@ import java.util.Map;
  * or blank.
  *
  * @param eventId {@code sagaId + ":COMPENSATED"}
- * @param sagaType the fully qualified name of the instance's {@code @Saga} class
+ * @param sagaType the saga type's stored name: its {@code @Saga(name)}, or the fully qualified
+ *     class name when it sets none ({@code TypeNames.ofSaga})
  * @param sagaId the instance
  * @param associations the instance's associations
  * @param occurredAt when the instance ended
