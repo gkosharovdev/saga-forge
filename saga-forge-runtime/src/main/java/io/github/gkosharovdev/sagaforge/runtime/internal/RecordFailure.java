@@ -9,6 +9,7 @@ import io.github.gkosharovdev.sagaforge.runtime.internal.InstanceLocks.Lease;
 import io.github.gkosharovdev.sagaforge.runtime.internal.UnitOfWork.Collaborators;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 
@@ -70,9 +71,11 @@ final class RecordFailure implements UnitOfWork.Work<Void, String> {
   }
 
   private final SagaFailure failure;
+  private final Map<String, String> keep;
 
-  private RecordFailure(SagaFailure failure) {
+  private RecordFailure(SagaFailure failure, Map<String, String> keep) {
     this.failure = failure;
+    this.keep = Map.copyOf(keep);
   }
 
   /**
@@ -85,6 +88,8 @@ final class RecordFailure implements UnitOfWork.Work<Void, String> {
    *     of this write; {@code null} when a redelivery finds the retries exhausted without running
    *     (005)
    * @param started whether this event's creation write created the instance
+   * @param keep the associations the failed attempt added, kept by this write ({@code
+   *     specs/025-additional-associations} FR-005); empty when nothing ran
    * @return a {@code FAILED} result carrying {@code failure} and the rolled-back unit of work's id,
    *     with the outbox step to run after the instance lock is released
    * @throws RuntimeException the failure of this write, after rolling back; nothing was recorded
@@ -95,12 +100,13 @@ final class RecordFailure implements UnitOfWork.Work<Void, String> {
       Correlation about,
       SagaFailure failure,
       Throwable cause,
-      boolean started) {
+      boolean started,
+      Map<String, String> keep) {
     Diagnostics diagnostics = with.diagnostics();
     Supplier<List<Throwable>> afterRelease = List::of;
     try {
       switch (UnitOfWork.forInstance(with, saga, about.sagaId(), about)
-          .run(new RecordFailure(failure))) {
+          .run(new RecordFailure(failure, keep))) {
         case UnitOfWork.Skipped<Void, String> skipped ->
             diagnostics.instanceFailedNotRecorded(
                 about,
@@ -143,6 +149,7 @@ final class RecordFailure implements UnitOfWork.Work<Void, String> {
 
   @Override
   public Void perform(WorkContext context) {
+    context.keepAssociations(keep);
     context.lifecycle().fail(context.sagaId(), failure);
     return null;
   }

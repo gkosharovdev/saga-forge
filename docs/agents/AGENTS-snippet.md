@@ -14,6 +14,9 @@ startup error → fix: https://github.com/gkosharovdev/saga-forge/blob/master/do
   most one `CommandGateway` field (no annotation on those two).
 - Every step is `@SagaStep(associationProperty = "<event field>")`, returns `void`, takes exactly one `@DomainEvent`
   parameter; one step per event type. Exactly one `@StartSaga`, at least one `@EndSaga`, both with `@SagaStep`.
+- A step correlates on its own `associationProperty` only. To route later events by a second business key, call
+  `context.associateWith("<property>", value)` in a step (one value per property; it commits with the step's unit of
+  work, and a failure write keeps it; never in a `@SagaCompensation`).
 - Steps dispatch commands with `commandGateway.send(...)`; they never return commands.
 - `@CommandHandler`s live on `@Aggregate`s or service beans, never on a saga; one handler per `@Command` type. They
   record events with `DomainEvents.record(...)`. Aggregates extend/implement no Saga Forge type.

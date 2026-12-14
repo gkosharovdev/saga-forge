@@ -1453,9 +1453,10 @@ Gaps found by the first migration attempt. Feature briefs and the verdict on eac
   `ReopenLapsedBookingSaga`): the saga is associated by `bookingId` only, so a late refusal event for an earlier reopen
   request could match a newer instance of the same booking and compensate it; booking relies on publication order.
   Associating the instance with `changeRequestId` in its start step closes it and also answers G-ADOPT-22.
-- **Status**: accepted 2026-12-14 as the next feature (spec 025, target 0.10.0): add an association from a step
-  (`associateWith(property, value)`), steps match on any of an instance's associations, and `SagaOutcome.associations()`
-  carries them all. Rejected: a step that declines an event ("not mine") or a `matching` filter on `@SagaStep`;
+- **Status**: closed by `specs/025-additional-associations` (target 0.10.0): a step adds an association with
+  `SagaContext.associateWith(property, value)` (one value per property, never removed), a step correlates on its own
+  property over all of them, a failure write keeps the failed attempt's additions, and `SagaOutcome.associations()`
+  carries them all (Property 56). Rejected: a step that declines an event ("not mine") or a `matching` filter on `@SagaStep`;
   associations already express which instance an event belongs to, and a declining step is the programmatic control
   dropped earlier (no `abort`).
 
@@ -1656,8 +1657,8 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
   the instance handled (kept in `SagaContext`) knows only the association value. booking-service works around it with
   a "refuse whatever reopen is pending" command, which only works while at most one request per booking is pending.
 - **Origin**: booking-service SF-29 (P2), 2026-12-14.
-- **Status**: accepted 2026-12-14, solved by G-ADOPT-07 (additional associations, 025, target 0.10.0): the saga
-  associates itself with `changeRequestId`, which then appears in `associations()`. Outcome attributes
+- **Status**: closed by `specs/025-additional-associations` with G-ADOPT-07 (target 0.10.0): the saga associates itself
+  with `changeRequestId`, which then appears in `associations()`, also of `SagaFailed` and `SagaCompensated`. Outcome attributes
   (`@Saga(outcomeAttributes)`) rejected: a second route for the same data, and outcome events stay free of context
   values (011 D6).
 
@@ -2524,3 +2525,39 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
 - **Status**: fixed for 0.9.1: the fixture resolves through `TypeNames.ofSaga`, `DomainTypes.messageName` and the new
   `SagaRuntime.sagaTypes()`; Javadoc corrected; the Spring example's `FailedOrders` compares with `TypeNames.ofSaga`.
   Regression test `NamedSagaCompensationsTest`.
+
+## Additional associations (025)
+
+### G-025-01: No declarative form of an added association
+- **Description**: an association is added only by calling `SagaContext.associateWith` from a step; there is no
+  annotation attribute (for example on `@SagaStep`) that associates the instance with an event property.
+- **Origin**: `specs/025-additional-associations` research R1. The call covers values that are not event properties;
+  a static form would add a scanner rule.
+- **Status**: deferred; revisit if adopters repeat the same one-line call in every start step.
+
+### G-025-02: An abandoned start keeps only its start association
+- **Description**: a start whose unit of work never committed (a crash after the creation write) has only the start
+  association; associations its start step would have added are not there until the start event is redelivered and
+  the step runs (015 adoption). `FailAbandonedStart` writes `SagaFailed` with the start association only.
+- **Origin**: spec 025 FR-011.
+- **Status**: accepted.
+
+### G-025-03: No uniqueness of an added value across instances
+- **Description**: nothing stops two instances of one saga type from holding the same value for an added property; an
+  event carrying it then continues both. The duplicate-start check covers only the start association.
+- **Origin**: spec 025, Assumptions.
+- **Status**: accepted; an application that needs one instance per value keeps that rule in its domain.
+
+### G-025-04: A Kafka transport needs nothing for associations
+- **Description**: associations are instance state in storage; no message carries them except outcome events, whose
+  `associations()` a Kafka transport must serialise like any payload.
+- **Origin**: spec 025 plan.
+- **Status**: noted for the Kafka transport.
+
+### G-025-05: The exhausted-on-redelivery path keeps no association
+- **Description**: when a redelivery finds a step's retries already exhausted, nothing runs, so the failure write
+  keeps no association that the crashed attempts added; they were never committed. The path passes an empty map by
+  construction; no test forces it.
+- **Origin**: spec 025 T018/T016.
+- **Status**: accepted.
+

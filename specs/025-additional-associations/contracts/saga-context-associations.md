@@ -56,4 +56,4 @@ Failure text: `expected association: changeRequestId=r-2` / `associations: {book
 ## Diagnostics
 
 - DEBUG `saga.association.added sagaType=… sagaId=… uow=… step=… property=… value=…`
-- INFO `saga.association.notKept sagaType=… sagaId=… property=… kept=… stored=…`
+- INFO `saga.association.notKept sagaType=… sagaId=… property=… stored=… requested=…`

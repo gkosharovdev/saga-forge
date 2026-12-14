@@ -619,6 +619,29 @@ public final class Then {
     return this;
   }
 
+  /**
+   * The subject has {@code property} = {@code value} among its associations, the one it started on
+   * or one a step added with {@code SagaContext.associateWith} ({@code
+   * specs/025-additional-associations}).
+   *
+   * @throws IllegalArgumentException if {@code property} or {@code value} is {@code null}
+   */
+  public Then expectAssociation(String property, String value) {
+    if (property == null || value == null) {
+      throw new IllegalArgumentException("property and value must not be null");
+    }
+    Map<String, String> actual = subject().associations();
+    if (!value.equals(actual.get(property))) {
+      throw fail(
+          Messages.expectedActual(
+              "expected association",
+              property + "=" + value,
+              "associations",
+              new TreeMap<>(actual)));
+    }
+    return this;
+  }
+
   /** The subject carries no resolution. */
   public Then expectNotResolved() {
     InstanceView instance = subject();

@@ -35,6 +35,7 @@ public final class HarnessSagaContext implements SagaContext {
   private final InMemorySagaContextStore store;
   private final Clock clock;
   private final Map<String, Object> state = new LinkedHashMap<>();
+  private final Map<String, String> associations = new java.util.LinkedHashMap<>();
 
   /**
    * @param sagaId the saga instance this context is bound to; must not be {@code null}
@@ -133,6 +134,27 @@ public final class HarnessSagaContext implements SagaContext {
                     ? Collections.unmodifiableMap(new LinkedHashMap<>(map))
                     : value));
     return Collections.unmodifiableMap(copy);
+  }
+
+  /**
+   * Records the association with the one-value rule of {@link SagaContext#associateWith}. This
+   * double routes nothing; {@link #associations()} exposes what was associated.
+   */
+  @Override
+  public void associateWith(String property, String value) {
+    requireNonBlank(property, "property");
+    requireNonBlank(value, "value");
+    String current = associations.get(property);
+    if (current != null && !current.equals(value)) {
+      throw new IllegalStateException(
+          "association " + property + " is " + current + ", cannot become " + value);
+    }
+    associations.put(property, value);
+  }
+
+  /** The associations added through {@link #associateWith}, in insertion order; unmodifiable. */
+  public Map<String, String> associations() {
+    return java.util.Collections.unmodifiableMap(associations);
   }
 
   private static void requireNonBlank(String argument, String argumentName) {

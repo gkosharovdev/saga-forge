@@ -31,6 +31,7 @@ import io.github.gkosharovdev.sagaforge.core.spi.StepStatus;
 import io.github.gkosharovdev.sagaforge.core.spi.StorageProvider;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -124,6 +125,9 @@ final class EngineSagaLifecycle implements SagaLifecycle {
   /** Cancelled deadline ids to their names, in the order they were cancelled. */
   private final Map<String, String> cancelled = new LinkedHashMap<>();
 
+  /** Associations this unit of work added (025), in the order they were added. */
+  private final Map<String, String> added = new LinkedHashMap<>();
+
   private SagaInstance workingCopy;
   private SagaOutcome outcome;
 
@@ -176,6 +180,99 @@ final class EngineSagaLifecycle implements SagaLifecycle {
       throw new IllegalStateException("No saga instance loaded or started");
     }
     return workingCopy;
+  }
+
+  /**
+   * Associates the working copy with {@code property} = {@code value} ({@code
+   * specs/025-additional-associations} FR-001, FR-002): the same value again does nothing; the
+   * association is stored by this unit of work's write and remembered in {@link
+   * #addedAssociations()} for the write that records a failure.
+   *
+   * @return whether the association is new
+   * @throws IllegalStateException if no active ({@code CREATED} or {@code RUNNING}) instance is
+   *     held, or the instance has another value for {@code property}
+   */
+  boolean associate(String property, String value) {
+    requireNonNull(property, "property");
+    requireNonNull(value, "value");
+    if (workingCopy == null
+        || (workingCopy.status() != SagaStatus.CREATED
+            && workingCopy.status() != SagaStatus.RUNNING)) {
+      throw new IllegalStateException(
+          "associateWith needs a running saga instance"
+              + (workingCopy == null
+                  ? ""
+                  : "; " + workingCopy.sagaId() + " is " + workingCopy.status()));
+    }
+    String current = workingCopy.associations().get(property);
+    if (value.equals(current)) {
+      return false;
+    }
+    if (current != null) {
+      throw new IllegalStateException(
+          saga.typeName()
+              + " instance "
+              + workingCopy.sagaId()
+              + " is associated with "
+              + property
+              + "="
+              + current
+              + "; it cannot also be associated with "
+              + property
+              + "="
+              + value
+              + " (one value per property)");
+    }
+    workingCopy =
+        workingCopy.withAssociations(withEntry(workingCopy.associations(), property, value));
+    added.put(property, value);
+    return true;
+  }
+
+  /**
+   * The working copy's associations, including those added by this unit of work; empty before an
+   * instance is held.
+   */
+  Map<String, String> associations() {
+    return workingCopy == null ? Map.of() : workingCopy.associations();
+  }
+
+  /** The associations this unit of work added, in order; unmodifiable. */
+  Map<String, String> addedAssociations() {
+    return Collections.unmodifiableMap(new LinkedHashMap<>(added));
+  }
+
+  /**
+   * Keeps the associations a failed unit of work added ({@code specs/025-additional-associations}
+   * FR-005), for the write that records the failure: adds each property the held instance lacks;
+   * leaves one it holds unchanged and returns it when the held value differs.
+   *
+   * @return the properties not kept because the held instance has another value for them
+   * @throws IllegalStateException if no instance is held
+   */
+  Map<String, String> keepAssociations(Map<String, String> associations) {
+    requireNonNull(associations, "associations");
+    SagaInstance current = current();
+    Map<String, String> merged = new LinkedHashMap<>(current.associations());
+    Map<String, String> notKept = new LinkedHashMap<>();
+    associations.forEach(
+        (property, value) -> {
+          String held = merged.putIfAbsent(property, value);
+          if (held != null && !held.equals(value)) {
+            notKept.put(property, value);
+          }
+        });
+    if (merged.size() != current.associations().size()) {
+      workingCopy = current.withAssociations(merged);
+    }
+    return Collections.unmodifiableMap(notKept);
+  }
+
+  private static Map<String, String> withEntry(
+      Map<String, String> associations, String property, String value) {
+    Map<String, String> widened = new LinkedHashMap<>(associations);
+    widened.put(property, value);
+    return widened;
   }
 
   @Override

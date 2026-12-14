@@ -124,6 +124,37 @@ public final class Diagnostics {
             Line.of("saga.event.unmatched").event(about).saga(about).with("step", step).toString());
   }
 
+  /** A step added an association to its instance (025); DEBUG, no history entry (FR-013). */
+  void associationAdded(Correlation about, String step, String property, String value) {
+    logger.log(
+        Level.DEBUG,
+        () ->
+            Line.of("saga.association.added")
+                .saga(about)
+                .instance(about)
+                .unitOfWork(about)
+                .with("step", step)
+                .with("property", property)
+                .with("value", value)
+                .toString());
+  }
+
+  /**
+   * The write recording a failure could not keep an association the failed attempt added, because
+   * the stored instance has another value for the property (025 FR-005, G-ENG-10).
+   */
+  void associationNotKept(Correlation about, String property, String requested, String stored) {
+    logger.log(
+        Level.INFO,
+        Line.of("saga.association.notKept")
+            .saga(about)
+            .instance(about)
+            .with("property", property)
+            .with("stored", stored)
+            .with("requested", requested)
+            .toString());
+  }
+
   void eventUnexpected(Correlation about, String step) {
     logger.log(
         Level.INFO,

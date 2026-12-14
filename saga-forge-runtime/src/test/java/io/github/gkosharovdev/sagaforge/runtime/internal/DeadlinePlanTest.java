@@ -43,7 +43,7 @@ class DeadlinePlanTest {
   private final SagaModel saga = SagaModel.of(PaymentWindowSaga.class);
 
   private EngineSagaContext context() {
-    return new EngineSagaContext(SAGA, contexts, clock);
+    return EngineSagaContext.refusingAssociations(SAGA, contexts, clock, "in a test");
   }
 
   private DeadlinePlan plan(String unitOfWorkId) {

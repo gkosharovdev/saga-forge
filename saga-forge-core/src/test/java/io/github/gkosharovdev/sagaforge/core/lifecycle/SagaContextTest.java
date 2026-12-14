@@ -314,4 +314,36 @@ class SagaContextTest {
           .hasValueSatisfying(value -> assertThat(value).containsOnly(entry("field", "original")));
     }
   }
+
+  @Nested
+  @DisplayName("associateWith (025, contract C1 to C3)")
+  class AssociateWith {
+
+    @Test
+    @DisplayName("the same value again is a no-op; another value is refused")
+    void oneValuePerProperty() {
+      context.associateWith("changeRequestId", "r-1");
+      context.associateWith("changeRequestId", "r-1");
+
+      assertThat(((InMemorySagaContext) context).associations())
+          .containsExactly(java.util.Map.entry("changeRequestId", "r-1"));
+      assertThatThrownBy(() -> context.associateWith("changeRequestId", "r-2"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("r-1")
+          .hasMessageContaining("r-2");
+    }
+
+    @Test
+    @DisplayName("a null or blank property or value is rejected")
+    void rejectsBlank() {
+      assertThatThrownBy(() -> context.associateWith(null, "v"))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThatThrownBy(() -> context.associateWith(" ", "v"))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThatThrownBy(() -> context.associateWith("p", null))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThatThrownBy(() -> context.associateWith("p", ""))
+          .isInstanceOf(IllegalArgumentException.class);
+    }
+  }
 }

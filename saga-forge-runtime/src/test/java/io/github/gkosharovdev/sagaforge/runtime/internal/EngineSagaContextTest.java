@@ -53,9 +53,10 @@ class EngineSagaContextTest {
   }
 
   private final RecordingContextStore store = new RecordingContextStore();
+  private final Map<String, String> associated = new java.util.LinkedHashMap<>();
 
   private EngineSagaContext context(String sagaId) {
-    return new EngineSagaContext(sagaId, store, CLOCK);
+    return new EngineSagaContext(sagaId, store, CLOCK, associated::put);
   }
 
   @Nested
@@ -259,11 +260,55 @@ class EngineSagaContextTest {
   @Test
   @DisplayName("null constructor arguments are rejected")
   void nullConstructorArguments() {
-    assertThatThrownBy(() -> new EngineSagaContext(null, store, CLOCK))
+    assertThatThrownBy(() -> new EngineSagaContext(null, store, CLOCK, associated::put))
         .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> new EngineSagaContext(SAGA, null, CLOCK))
+    assertThatThrownBy(() -> new EngineSagaContext(SAGA, null, CLOCK, associated::put))
         .isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> new EngineSagaContext(SAGA, store, null))
+    assertThatThrownBy(() -> new EngineSagaContext(SAGA, store, null, associated::put))
         .isInstanceOf(IllegalArgumentException.class);
+    assertThatThrownBy(() -> new EngineSagaContext(SAGA, store, CLOCK, null))
+        .isInstanceOf(IllegalArgumentException.class);
+  }
+
+  @Nested
+  @DisplayName("associateWith (025)")
+  class AssociateWith {
+
+    @Test
+    @DisplayName("C3: null or blank property or value is rejected and nothing is associated")
+    void blankRejected() {
+      EngineSagaContext context = context(SAGA);
+
+      assertThatThrownBy(() -> context.associateWith(null, "r-1"))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThatThrownBy(() -> context.associateWith(" ", "r-1"))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThatThrownBy(() -> context.associateWith("requestId", null))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThatThrownBy(() -> context.associateWith("requestId", ""))
+          .isInstanceOf(IllegalArgumentException.class);
+      assertThat(associated).isEmpty();
+    }
+
+    @Test
+    @DisplayName("hands a valid association to its target and writes no context value")
+    void delegates() {
+      context(SAGA).associateWith("requestId", "r-1");
+
+      assertThat(associated).containsExactlyEntriesOf(Map.of("requestId", "r-1"));
+      assertThat(store.saved).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a refusing context throws IllegalStateException naming where")
+    void refusing() {
+      EngineSagaContext context =
+          EngineSagaContext.refusingAssociations(SAGA, store, CLOCK, "in a @SagaCompensation");
+
+      assertThatThrownBy(() -> context.associateWith("requestId", "r-1"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("in a @SagaCompensation")
+          .hasMessageContaining(SAGA);
+    }
   }
 }

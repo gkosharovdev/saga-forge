@@ -121,7 +121,16 @@ final class RunSteps implements UnitOfWork.Work<Void, RunSteps.AttemptResult> {
    * The attempt rolled back: {@code step} was running or last run, {@code cause} is the failure to
    * classify.
    */
-  record Failed(String step, Throwable cause, Correlation correlation, int attempt)
+  /**
+   * The attempt rolled back; {@code addedAssociations} are what its steps added, which the write
+   * recording the failure keeps ({@code specs/025-additional-associations} FR-005).
+   */
+  record Failed(
+      String step,
+      Throwable cause,
+      Correlation correlation,
+      int attempt,
+      Map<String, String> addedAssociations)
       implements AttemptResult {}
 
   /**
@@ -151,8 +160,8 @@ final class RunSteps implements UnitOfWork.Work<Void, RunSteps.AttemptResult> {
   private final Set<String> completedSteps = new HashSet<>();
   private List<AggregateReference> touched = new ArrayList<>();
   private List<CommandId> handledInStep = new ArrayList<>();
-  private Map<String, String> associations = Map.of();
   private String currentStep;
+  private EngineSagaLifecycle lifecycle;
   private boolean ended;
   private boolean compensationStarted;
   private CompensationTrigger lifecycleTrigger;
@@ -193,7 +202,12 @@ final class RunSteps implements UnitOfWork.Work<Void, RunSteps.AttemptResult> {
       case UnitOfWork.Skipped<Void, AttemptResult> skipped -> skipped.reason();
       case UnitOfWork.Failed<Void, AttemptResult> failed -> {
         with.diagnostics().unitOfWorkRolledBack(work.correlation, work.currentStep, failed.cause());
-        yield new Failed(work.currentStep, failed.cause(), work.correlation, attempt);
+        yield new Failed(
+            work.currentStep,
+            failed.cause(),
+            work.correlation,
+            attempt,
+            work.lifecycle == null ? Map.of() : work.lifecycle.addedAssociations());
       }
       case UnitOfWork.Conflicted<Void, AttemptResult> conflicted -> {
         with.diagnostics().unitOfWorkConflict(work.correlation);
@@ -280,6 +294,7 @@ final class RunSteps implements UnitOfWork.Work<Void, RunSteps.AttemptResult> {
 
   @Override
   public Void perform(WorkContext context) {
+    lifecycle = context.lifecycle();
     rememberCommitted(context.lifecycle().current());
     deadlines =
         new DeadlinePlan(
@@ -288,10 +303,11 @@ final class RunSteps implements UnitOfWork.Work<Void, RunSteps.AttemptResult> {
             context.unitOfWorkId(),
             context.settings().sources()::now,
             () ->
-                new EngineSagaContext(
+                EngineSagaContext.refusingAssociations(
                     trigger.sagaId(),
                     context.settings().contextStore(),
-                    context.settings().sources().clock()));
+                    context.settings().sources().clock(),
+                    "while resolving a deadline duration"));
     if (trigger.step().start()
         && !trigger.started()
         && context.lifecycle().current().status() == SagaStatus.CREATED) {
@@ -310,11 +326,11 @@ final class RunSteps implements UnitOfWork.Work<Void, RunSteps.AttemptResult> {
   }
 
   /**
-   * What this attempt needs of the locked instance: its associations, committed commands and
-   * completed steps.
+   * What this attempt needs of the locked instance: its committed commands and completed steps.
+   * Associations are read live from the lifecycle, so an in-process event sees one a step of this
+   * unit of work added ({@code specs/025-additional-associations} research R4).
    */
   private void rememberCommitted(SagaInstance instance) {
-    associations = instance.associations();
     instance.steps().values().stream()
         .map(StepRecord::handledCommands)
         .forEach(committedCommands::addAll);
@@ -332,7 +348,8 @@ final class RunSteps implements UnitOfWork.Work<Void, RunSteps.AttemptResult> {
   public void recorded(Recording recording, WorkContext context) {
     Object domainEvent = recording.event();
     touched.add(touchedAggregateOf(domainEvent, context));
-    inProcessStepFor(domainEvent).ifPresent(step -> queue.add(new Queued(step, recording)));
+    inProcessStepFor(domainEvent, context)
+        .ifPresent(step -> queue.add(new Queued(step, recording)));
   }
 
   @Override
@@ -424,16 +441,16 @@ final class RunSteps implements UnitOfWork.Work<Void, RunSteps.AttemptResult> {
     }
   }
 
-  private Optional<Step> inProcessStepFor(Object domainEvent) {
+  private Optional<Step> inProcessStepFor(Object domainEvent, WorkContext context) {
     return trigger
         .saga()
         .stepFor(domainEvent.getClass())
         .filter(step -> !step.start())
-        .filter(step -> correlates(step, domainEvent));
+        .filter(step -> correlates(step, domainEvent, context));
   }
 
-  private boolean correlates(Step step, Object domainEvent) {
-    String expected = associations.get(step.associationProperty());
+  private boolean correlates(Step step, Object domainEvent, WorkContext context) {
+    String expected = context.lifecycle().associations().get(step.associationProperty());
     return expected != null
         && trigger.saga().associationValue(step, domainEvent).filter(expected::equals).isPresent();
   }

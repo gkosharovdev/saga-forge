@@ -23,6 +23,7 @@ import io.opentelemetry.api.common.Attributes;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 
 /**
@@ -162,7 +163,7 @@ final class AttemptLoop {
         claimed
             .lastFailure()
             .classifiedAs(FailureClassification.EXHAUSTED, claimed.attemptsStarted());
-    return finalOrFailed(trigger, resume.correlation(), failure, null, instanceLease);
+    return finalOrFailed(trigger, resume.correlation(), failure, null, Map.of(), instanceLease);
   }
 
   /**
@@ -193,7 +194,13 @@ final class AttemptLoop {
             recorded,
             failed.attempt(),
             classified.causes());
-    return finalOrFailed(trigger, failed.correlation(), failure, failed.cause(), instanceLease);
+    return finalOrFailed(
+        trigger,
+        failed.correlation(),
+        failure,
+        failed.cause(),
+        failed.addedAssociations(),
+        instanceLease);
   }
 
   /**
@@ -206,18 +213,20 @@ final class AttemptLoop {
       Correlation about,
       SagaFailure failure,
       Throwable cause,
+      Map<String, String> keep,
       Lease instanceLease) {
     boolean compensable =
         failure.classification() == FailureClassification.FINAL
             || failure.classification() == FailureClassification.EXHAUSTED;
     if (!compensable) {
-      return RecordFailure.record(with, trigger.saga(), about, failure, cause, trigger.started())
+      return RecordFailure.record(
+              with, trigger.saga(), about, failure, cause, trigger.started(), keep)
           .report(instanceLease);
     }
     List<Supplier<List<Throwable>>> startOutbox = new ArrayList<>();
     java.util.Optional<RecordFailure.Written> notStarted =
         StartCompensation.record(
-            with, trigger.saga(), about, failure, cause, trigger.started(), startOutbox);
+            with, trigger.saga(), about, failure, cause, trigger.started(), keep, startOutbox);
     if (notStarted.isPresent()) {
       return notStarted.get().report(instanceLease);
     }

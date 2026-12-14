@@ -387,6 +387,19 @@
   messages in the scanned packages, contributors). No schema change. Guide page `docs/guide/renaming.md`.
 - With 024 (stable names) the whole build, container suites included (`mvn -Pcontainer-tests verify`), passed on
   2026-12-08 (2,813 tests, 0 failures; 11 skipped); the release build `-P release` with Javadoc also passes.
+- Implemented and tested, including container suites, added by `specs/025-additional-associations` (closes G-ADOPT-07
+  and G-ADOPT-22; booking-service SF-13, SF-29): additional associations. Core gains the abstract
+  `SagaContext.associateWith(property, value)` (one value per property, never removed; `IllegalArgumentException` for
+  null/blank, `IllegalStateException` for another value or in a compensation) and `SagaInstance.withAssociations`. The
+  runtime adds the association to the lifecycle's working copy (`EngineSagaLifecycle.associate`), so it commits and
+  rolls back with the step's unit of work, unlike write-through context values; `RunSteps` routes in-process events on
+  the live associations; `RunSteps.Failed.addedAssociations` reaches `RecordFailure`/`StartCompensation`, which keep
+  them before the `FAILED`/compensation-start write (`WorkContext.keepAssociations`, never overwriting a stored value,
+  `saga.association.notKept`); compensations get a refusing context (`newCompensatingSagaObject`). Logs
+  `saga.association.added` (DEBUG). No schema change, no history entry. Fixture `Then.expectAssociation`. Property 56.
+  Guide: `model-reference.md` "`SagaContext` associations", recipe 8 "A second business key". Gaps G-025-01 to G-025-05.
+- With 025 (additional associations) the whole build, container suites included (`mvn -Pcontainer-tests verify`),
+  passed on 2026-12-14 (2,861 tests, 0 failures; 11 skipped); the release build `-P release` with Javadoc also passes.
 - Released to Maven Central (memory.md DEC-REL-01): Apache-2.0, `release` profile in the root POM, `release.yml`
   publishes on a `vX.Y.Z` tag. Published: core, runtime, test, transport-inmemory, storage-postgres, starter (plus the
   test jars of core, runtime and the transport). Keep the release build green: `mvn -P release -Dgpg.skip -DskipTests

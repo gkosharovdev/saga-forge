@@ -455,3 +455,23 @@ events of each ending.
   so a redelivered `RequestShipmentCommand` books one shipment.
 - A message that keeps failing is set aside after ten attempts (`saga-forge.transport.max-attempts`), without holding up
   other orders, and an operator can deliver it again once the cause is fixed.
+
+## 4. Reopening a booking, one change request at a time
+
+A booking can be reopened by a change request, and later by another. Each reopen is a saga instance that starts on
+`bookingId` and, in its start step, associates itself with its `changeRequestId`
+([recipe 8](guide/recipes.md#8-a-second-business-key) shows the saga). The request's later events, `ReopenDone` and
+`ReopenRejected`, carry both ids and are stepped on `changeRequestId`.
+
+- Request A is reopened and done: A's instance is `COMPLETED`, associated with `bookingId=b-1` and
+  `changeRequestId=A`.
+- Request B reopens the same booking: a new instance, `bookingId=b-1` and `changeRequestId=B`, `RUNNING`.
+- A late `ReopenRejected(b-1, A)` arrives. Its step correlates on `changeRequestId=A`, so it reaches A's ended instance
+  only (`UNEXPECTED`) and B's instance is not compensated. Stepped on `bookingId`, it would have reached B.
+- A rejection for a request that never started a reopen finds no instance: `UNMATCHED`.
+- If B's start step fails after associating, the `FAILED` write keeps `changeRequestId=B`, so a listener for
+  `SagaFailed` reads which request to refuse from `associations()`.
+
+The stale-event case is tested in `saga-forge-test`'s `AssociationsFixtureTest`, and over Postgres in
+`saga-forge-storage-postgres`'s `AssociationsPostgresContainerTest`.
+

@@ -6,6 +6,7 @@ import io.github.gkosharovdev.sagaforge.core.failure.FinalFailure;
 import io.github.gkosharovdev.sagaforge.core.operations.InstanceCounts;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaStatus;
 import io.github.gkosharovdev.sagaforge.runtime.SagaRuntime;
+import io.github.gkosharovdev.sagaforge.runtime.fixtures.associations.ReopenFixture;
 import io.github.gkosharovdev.sagaforge.runtime.fixtures.compensation.Aborted;
 import io.github.gkosharovdev.sagaforge.runtime.fixtures.compensation.BDone;
 import io.github.gkosharovdev.sagaforge.runtime.fixtures.compensation.UnwindFixture;
@@ -99,6 +100,18 @@ class SagasEndpointTest {
                     .asInstanceOf(InstanceOfAssertFactories.MAP)
                     .containsEntry("metadata", Map.of()));
     assertThat(endpoint.view("nope").getStatus()).isEqualTo(WebEndpointResponse.STATUS_NOT_FOUND);
+  }
+
+  @Test
+  @DisplayName("an association a step added is listed with the start one (025)")
+  void addedAssociationShown() {
+    ReopenFixture reopen = new ReopenFixture();
+    String sagaId = reopen.request("b-1", "r-1").sagaId();
+    SagasEndpoint reopenEndpoint = new SagasEndpoint(reopen.runtime()::operations, false);
+
+    assertThat(reopenEndpoint.view(sagaId).getBody().get("instance"))
+        .asInstanceOf(InstanceOfAssertFactories.MAP)
+        .containsEntry("associations", Map.of("bookingId", "b-1", "changeRequestId", "r-1"));
   }
 
   @Test

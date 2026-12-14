@@ -284,6 +284,11 @@ final class UnitOfWork implements BoundUnitOfWork {
     this.commandIds = sagaId == null ? null : new CommandIds(sagaId);
   }
 
+  /** The engine's diagnostics, for work that reports from inside a unit of work. */
+  Diagnostics diagnostics() {
+    return diagnostics;
+  }
+
   /**
    * A unit of work that locks and writes the existing instance {@code sagaId} of {@code saga}.
    *

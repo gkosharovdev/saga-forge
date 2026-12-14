@@ -27,6 +27,7 @@ import java.util.Optional;
 public final class InMemorySagaContext implements SagaContext {
 
   private final Map<String, Object> state = new HashMap<>();
+  private final Map<String, String> associations = new java.util.LinkedHashMap<>();
 
   @Override
   public <T> Optional<T> getState(String name, Class<T> type) {
@@ -70,6 +71,27 @@ public final class InMemorySagaContext implements SagaContext {
     }
     // Safe: every stored Map is the mutable LinkedHashMap created by this class.
     ((Map<Object, Object>) existing).put(field, value);
+  }
+
+  /**
+   * Records the association with the one-value rule of {@link SagaContext#associateWith}. This
+   * double routes nothing; {@link #associations()} exposes what was associated.
+   */
+  @Override
+  public void associateWith(String property, String value) {
+    requireNonBlank(property, "property");
+    requireNonBlank(value, "value");
+    String current = associations.get(property);
+    if (current != null && !current.equals(value)) {
+      throw new IllegalStateException(
+          "association " + property + " is " + current + ", cannot become " + value);
+    }
+    associations.put(property, value);
+  }
+
+  /** The associations added through {@link #associateWith}, in insertion order; unmodifiable. */
+  public Map<String, String> associations() {
+    return java.util.Collections.unmodifiableMap(associations);
   }
 
   private static void requireNonBlank(String argument, String argumentName) {

@@ -20,6 +20,11 @@ status in later releases.
 
 Further constraints of the model:
 
+- **Additional associations** (see [Model reference](model-reference.md#sagacontext-associations)): an association is
+  added from a step with `associateWith`, never declared on an annotation (G-025-01); a start whose unit of work never
+  committed (an abandoned start) has only its start association (G-025-02); nothing keeps a value unique across
+  instances, so two instances associated with one value both continue on its events (G-025-03).
+
 - **Process metadata** (see [Process metadata](metadata.md)): an instance's metadata is fixed when it starts, and a
   step cannot add or change entries (G-019-01); operators can read an instance's metadata but cannot list instances by
   a metadata value (G-019-02); under Spring Modulith interop, listeners that Modulith republishes to run without it

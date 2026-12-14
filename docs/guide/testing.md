@@ -234,6 +234,7 @@ Source: `saga-forge-example/src/test/java/io/github/gkosharovdev/sagaforge/examp
 | `expectCompensations(String...)` | these compensations ran, in order |
 | `expectFailure(Class, FailureClassification)` | the recorded failure |
 | `expectContext(String, Object)` / `expectNoContext(String)` | a `SagaContext` value or its absence |
+| `expectAssociation(String, String)` | the instance has that association: its start one or one a step added with `associateWith` |
 | `expectOutcomeEvent(Class, Predicate)` / `expectOutcomeEvent(Class)` / `expectNoOutcomeEvent()` | exactly one outcome event (`SagaCompleted`, `SagaFailed`, `SagaCompensated`) of that type matching / of that type / none |
 | `expectOpenDeadline(String)` / `expectNoOpenDeadline(String)` | the deadline is open (started, neither expired nor cancelled), or not |
 | `expectDeadlineExpired(String)` / `expectDeadlineIgnored(String)` | the deadline came due and its `@DeadlineExpired` step ran / came due but the instance no longer waited on it |

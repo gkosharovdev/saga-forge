@@ -71,6 +71,11 @@ public class OrderProcessingSaga {
   annotation; the runtime sets them. Keep no other state in saga fields: a new saga object is made per unit of work.
 - Give every step `@SagaStep(associationProperty = "<event field name>")`, a `void` return, and exactly one parameter
   whose type is `@DomainEvent`. One step per event type per saga.
+- A step correlates only on its own `associationProperty`. For events keyed by a second business key (a change
+  request of a booking), call `context.associateWith("changeRequestId", event.changeRequestId())` in the start step and
+  give those steps `associationProperty = "changeRequestId"`. One value per property (another value fails the step); it
+  commits with the step's unit of work, the failure write keeps it (so `SagaFailed.associations()` has it), and a
+  `@SagaCompensation` must not call it. Test it with `expectAssociation(property, value)`.
 - Mark exactly one step `@StartSaga` and at least one `@EndSaga`; both always together with `@SagaStep`.
 - Dispatch commands with `commandGateway.send(new XCommand(...))`.
 - Make events records annotated `@DomainEvent(aggregate = X.class)` where `X` is `@Aggregate`, with exactly one
