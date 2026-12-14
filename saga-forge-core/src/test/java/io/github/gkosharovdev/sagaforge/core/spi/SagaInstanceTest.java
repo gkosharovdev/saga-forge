@@ -281,4 +281,32 @@ class SagaInstanceTest {
           .hasMessageContaining("failure");
     }
   }
+
+  @Nested
+  @DisplayName("withAssociations (025)")
+  class WithAssociations {
+
+    @Test
+    @DisplayName("replaces the associations and keeps every other component")
+    void replaces() {
+      var instance = createInstance(Map.of("k", "v"), Map.of("bookingId", "b-1"));
+
+      var widened = instance.withAssociations(Map.of("bookingId", "b-1", "changeRequestId", "r-1"));
+
+      assertThat(widened.associations())
+          .containsExactlyInAnyOrderEntriesOf(Map.of("bookingId", "b-1", "changeRequestId", "r-1"));
+      assertThat(widened.withAssociations(instance.associations())).isEqualTo(instance);
+      assertThatThrownBy(() -> widened.associations().put("x", "y"))
+          .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    @DisplayName("rejects null")
+    void rejectsNull() {
+      var instance = createInstance(Map.of(), Map.of("bookingId", "b-1"));
+
+      assertThatThrownBy(() -> instance.withAssociations(null))
+          .isInstanceOf(NullPointerException.class);
+    }
+  }
 }

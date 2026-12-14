@@ -258,7 +258,9 @@ event (`io.github.gkosharovdev.sagaforge.core.outcome`):
 | `COMPENSATION_FAILED` | `SagaFailed` with `phase() == COMPENSATION`: the compensation that failed, plus `compensationTrigger()` |
 | `COMPENSATED` | `SagaCompensated`, with `trigger()`: why compensation started |
 
-Every outcome event carries the saga type, the saga id, the instance's associations and the time. It never carries a
+Every outcome event carries the saga type, the saga id, the instance's associations and the time. The associations
+are all of them: the start association and every one a step added with `SagaContext.associateWith`, including those
+the failed attempt added when the instance ended `FAILED` or compensated. It never carries a
 failure message, a `SagaContext` value or a saga field. Its `eventId()` is `sagaId:STATUS` and is the same on every
 delivery, so a listener that must act once deduplicates on it.
 

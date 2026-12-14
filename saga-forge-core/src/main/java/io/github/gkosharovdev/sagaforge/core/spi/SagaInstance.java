@@ -430,6 +430,30 @@ public record SagaInstance(
   }
 
   /**
+   * @param newAssociations the instance's associations, property to value; must not be {@code null}
+   * @return this instance with {@code associations} replaced (025: a step added one)
+   */
+  public SagaInstance withAssociations(Map<String, String> newAssociations) {
+    return new SagaInstance(
+        sagaId,
+        sagaType,
+        state,
+        newAssociations,
+        status,
+        createdAt,
+        lastModifiedAt,
+        steps,
+        outcome,
+        failure,
+        pendingRetry,
+        compensationTrigger,
+        openDeadlines,
+        resolution,
+        compensationRound,
+        metadata);
+  }
+
+  /**
    * @param newMetadata the metadata to record; {@code null} becomes empty
    * @return this instance with {@code metadata} replaced; only the creation write sets it
    */

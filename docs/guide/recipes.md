@@ -11,6 +11,7 @@ and imports trimmed, code unchanged). Paths are relative to the repository root.
 - [5. Bounded-context modules in one Spring Boot monolith](#5-bounded-context-modules-in-one-spring-boot-monolith)
 - [6. Reacting to how a saga ended](#6-reacting-to-how-a-saga-ended)
 - [7. Resilience4j inside a command handler](#7-resilience4j-inside-a-command-handler)
+- [8. A second business key](#8-a-second-business-key)
 
 ## 1. Several aggregates in one saga-scoped unit of work
 
@@ -711,3 +712,72 @@ Make the proxy the application's `DataSource` (the one Saga Forge's storage and 
 second bean beside the pool. It helps only a service handler that calls out before touching the database: an aggregate
 handler loads its aggregate first, so it holds a connection and an open transaction during the call. Make the remote
 call before any database work, or keep the call short with a `@TimeLimiter`.
+
+## 8. A second business key
+
+**Problem**: a booking can be reopened more than once. Each reopen is one change request, and its events (done,
+rejected) carry both the booking id and the change request id. Correlating them on the booking id would let a late
+rejection of an earlier request compensate the instance of the current one.
+
+**Pattern**: start on the booking id, and associate the instance with its change request in the start step. Steps for
+the change request's events correlate on `changeRequestId`, so each request's events reach only its own instance.
+
+```java
+@Saga
+public static class ReopenSaga {
+
+  @SagaId private String sagaId;
+  private SagaContext context;
+
+  @StartSaga
+  @SagaStep(associationProperty = "bookingId")
+  public void requested(ReopenRequested event) {
+    context.associateWith("changeRequestId", event.changeRequestId());
+  }
+
+  @EndSaga
+  @SagaStep(associationProperty = "changeRequestId")
+  public void done(ReopenDone event) {
+    // Outcome "done".
+  }
+
+  @StartCompensation
+  @SagaStep(associationProperty = "changeRequestId")
+  public void rejected(ReopenRejected event) {
+    // The failure outcome.
+  }
+}
+```
+
+Source: `saga-forge-spring-boot-test/src/test/java/io/github/gkosharovdev/sagaforge/spring/test/app/reopen/ReopenTestApp.java`.
+
+A late rejection of request A, after A completed and while request B runs for the same booking, reaches only A's ended
+instance:
+
+```java
+@Test
+@DisplayName("1: a stale rejection for request A leaves request B's instance alone")
+void staleEvent() {
+  fixture.given(
+      new ReopenRequested("b-1", "A"),
+      new ReopenDone("b-1", "A"),
+      new ReopenRequested("b-1", "B"));
+
+  Then then = fixture.when(new ReopenRejected("b-1", "A"));
+
+  assertThat(then.result().results().get(0).outcome())
+      .isIn(HandlingOutcome.DUPLICATE, HandlingOutcome.UNEXPECTED);
+  assertThat(fixture.instance(ReopenSaga.class, "B").status()).isEqualTo(SagaStatus.RUNNING);
+  then.expectNoCommands().expectNoOutcomeEvent();
+}
+```
+
+Source: `saga-forge-test/src/test/java/io/github/gkosharovdev/sagaforge/test/AssociationsFixtureTest.java`.
+
+Rules:
+
+- One value per property: associating another value for a property the instance holds fails the step.
+- An association commits with the step's unit of work. When that unit of work fails, the failure write keeps what it
+  added, so `SagaFailed.associations()` names the change request for a listener that reports the failure.
+- With no instance associated with the value at all, the event is `UNMATCHED`.
+- `fixture.instance(ReopenSaga.class, "B")` finds an instance by any of its association values.

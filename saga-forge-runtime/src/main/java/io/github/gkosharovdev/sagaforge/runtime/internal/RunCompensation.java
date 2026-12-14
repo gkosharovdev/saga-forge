@@ -137,7 +137,7 @@ final class RunCompensation implements UnitOfWork.Work<SagaInstance, RunCompensa
                             + " is NOT_ATTEMPTED but "
                             + saga.typeName()
                             + " declares no @SagaCompensation for it"));
-    Object sagaObject = context.newSagaObject();
+    Object sagaObject = context.newCompensatingSagaObject();
     context.running(compensation.name());
     context.recording(() -> saga.run(compensation, sagaObject, trigger));
     context.failIfReported();

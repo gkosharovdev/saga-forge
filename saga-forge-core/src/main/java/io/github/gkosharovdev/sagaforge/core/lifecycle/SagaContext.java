@@ -20,6 +20,15 @@ import java.util.Optional;
  * <p>No production implementation ships in {@code saga-forge-core}; implementations are provided by
  * the engine runtime, the same posture as {@code StorageProvider} and {@code EventDispatcher}.
  *
+ * <h2>Associations (025)</h2>
+ *
+ * <p>{@link #associateWith(String, String)} adds an association to the instance, so later steps
+ * whose {@code associationProperty} names it are matched by events carrying the value. Unlike the
+ * business values above, which are written through and survive a rollback, an association follows
+ * the step's unit of work: it is stored when that unit of work commits and discarded when it rolls
+ * back, except that the write recording the step's failure keeps it, so the instance's outcome
+ * event carries it.
+ *
  * <h2>Scoping invariant (FR-010)</h2>
  *
  * <p>A {@code SagaContext} instance is bound to exactly one saga instance for its entire lifetime.
@@ -111,4 +120,23 @@ public interface SagaContext {
    *     {@code value} is {@code null}
    */
   void updateStateAttribute(String name, String field, Object value);
+
+  /**
+   * Associates this saga instance with {@code property} = {@code value}, so later steps whose
+   * {@code associationProperty} is {@code property} are matched by events carrying {@code value},
+   * and the instance's outcome event lists it in {@code associations()}.
+   *
+   * <p>An instance holds one value per property: associating a property with the value it already
+   * has (the start association included) does nothing; associations are never removed. The
+   * association follows the step's unit of work (see the class description); the property name is
+   * stored as written.
+   *
+   * @param property the association property; must not be {@code null} or blank
+   * @param value the value; must not be {@code null} or blank
+   * @throws IllegalArgumentException if {@code property} or {@code value} is {@code null} or blank
+   * @throws IllegalStateException if the instance already has another value for {@code property},
+   *     or when called outside a {@code @SagaStep}'s unit of work, a {@code @SagaCompensation}
+   *     included
+   */
+  void associateWith(String property, String value);
 }

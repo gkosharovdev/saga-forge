@@ -60,6 +60,9 @@ Other types a model uses:
 
 - The association property need not be the event's `@AggregateIdentifier`: `PaymentProcessedEvent` is about a
   `Payment` (`paymentId`) but correlates by `orderId`.
+- A step correlates on its own `associationProperty` only. An instance starts with one association, the start step's
+  property and the start event's value; a step can add more with `SagaContext.associateWith` (see
+  [`SagaContext` associations](#sagacontext-associations)), so later steps can correlate on another business key.
 
 ### `@StartSaga`
 
@@ -244,3 +247,24 @@ wrote, so write values so that writing again is harmless.
   `Double`, `List`, `Map` with `String` keys, nested. **Store a `BigDecimal` as `toPlainString()`**, an `Instant` as
   its ISO string, an enum as its `name()`. A `Long` in the `int` range reads back as `Integer` on Postgres: read small
   numbers as `Integer` or store them as strings.
+
+
+## `SagaContext` associations
+
+`context.associateWith(property, value)` associates the instance with a further business key, so a later step whose
+`associationProperty` is `property` continues it for an event whose value for that property is `value`. Call it from a
+`@SagaStep`, the `@StartSaga` step included.
+
+- **One value per property**: associating the value the instance already holds is a no-op (also for the start
+  property); another value fails the step with `IllegalStateException` naming both values. An association is never
+  removed.
+- **Unlike `SagaContext` values, an association follows the step's unit of work**: it is stored when that unit of work
+  commits and discarded when it rolls back. One exception: when the unit of work fails, the write that records the
+  failure (`FAILED`, or the start of compensation) keeps the associations the failed attempt added, so `SagaFailed` and
+  `SagaCompensated` carry them.
+- An event the same unit of work records and a step of the instance takes sees an association added earlier in it.
+- `null` or blank arguments throw `IllegalArgumentException`; a `@SagaCompensation` that calls it fails with
+  `IllegalStateException`.
+- The property name is stored as written, like a step's method name: see
+  [Renaming and moving types](renaming.md).
+- Two instances may hold the same value for a property; an event carrying it then continues both.

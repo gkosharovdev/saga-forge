@@ -7,6 +7,7 @@ import io.github.gkosharovdev.sagaforge.core.spi.DomainEventScope;
 import io.github.gkosharovdev.sagaforge.core.spi.LocalTransaction;
 import io.github.gkosharovdev.sagaforge.runtime.internal.Diagnostics.Correlation;
 import io.github.gkosharovdev.sagaforge.runtime.internal.SagaModel.Injection;
+import java.util.Map;
 
 /**
  * What a {@link UnitOfWork.Work} sees of the unit of work that runs it
@@ -27,6 +28,7 @@ final class WorkContext {
   private final Correlation correlation;
   private final EngineSagaLifecycle lifecycle;
   private final CommandIds commandIds;
+  private String runningMethod;
 
   WorkContext(
       UnitOfWork unitOfWork,
@@ -105,6 +107,30 @@ final class WorkContext {
    * injected (004 FR-009).
    */
   Object newSagaObject() {
+    Object sagaObject = newSagaObjectOfType();
+    return inject(
+        sagaObject,
+        new EngineSagaContext(
+            sagaId, settings.contextStore(), settings.sources().clock(), this::associate));
+  }
+
+  /**
+   * As {@link #newSagaObject()}, for a {@code @SagaCompensation}: its {@code SagaContext} refuses
+   * {@code associateWith} ({@code specs/025-additional-associations} research R5).
+   */
+  Object newCompensatingSagaObject() {
+    return inject(
+        newSagaObjectOfType(),
+        EngineSagaContext.refusingAssociations(
+            sagaId, settings.contextStore(), settings.sources().clock(), "in a @SagaCompensation"));
+  }
+
+  private Object inject(Object sagaObject, EngineSagaContext context) {
+    saga.inject(sagaObject, new Injection(sagaId, context, gateway, unitOfWork.metadata()));
+    return sagaObject;
+  }
+
+  private Object newSagaObjectOfType() {
     Class<?> type = saga.type();
     // start() refused any saga type a registered provider does not support (G-ENG-21).
     Object sagaObject =
@@ -116,10 +142,33 @@ final class WorkContext {
       throw new IllegalStateException(
           "SagaObjectProvider returned " + sagaObject + " for @Saga class " + type.getName());
     }
-    EngineSagaContext context =
-        new EngineSagaContext(sagaId, settings.contextStore(), settings.sources().clock());
-    saga.inject(sagaObject, new Injection(sagaId, context, gateway, unitOfWork.metadata()));
     return sagaObject;
+  }
+
+  /**
+   * Keeps {@code added} on the held instance before a failure write ({@code
+   * specs/025-additional-associations} FR-005); logs each one the stored instance holds with
+   * another value.
+   */
+  void keepAssociations(Map<String, String> added) {
+    lifecycle
+        .keepAssociations(added)
+        .forEach(
+            (property, requested) ->
+                unitOfWork
+                    .diagnostics()
+                    .associationNotKept(
+                        correlation, property, requested, lifecycle.associations().get(property)));
+  }
+
+  /** A step's {@code associateWith}: adds the association to the held instance (025). */
+  private void associate(String property, String value) {
+    if (lifecycle == null) {
+      throw new IllegalStateException("associateWith needs a saga instance");
+    }
+    if (lifecycle.associate(property, value)) {
+      unitOfWork.diagnostics().associationAdded(correlation, runningMethod, property, value);
+    }
   }
 
   /** Runs {@code userCode} with this unit of work bound as the thread's domain-event recorder. */
@@ -129,11 +178,13 @@ final class WorkContext {
 
   /** Scopes the identities of the commands sent next to {@code methodName} (005 FR-001). */
   void running(String methodName) {
+    runningMethod = methodName;
     commandIds.startStep(methodName);
   }
 
   /** {@link #running(String)} for one occurrence of a step that can run more than once (017). */
   void running(String methodName, String occurrence) {
+    runningMethod = methodName;
     commandIds.startStep(methodName, occurrence);
   }
 

@@ -103,7 +103,9 @@ the old class name now and keep it: changing a name later is a data change (belo
   idempotency key sees a new key; and a failure reported for a command sent under the old name finds no sender and is
   ignored, so the instance is not marked `COMPENSATION_FAILED`. With no compensation in flight, renaming it is safe.
 - **Renaming an association property or a payload field**: stored associations and payloads keep the old name. A
-  payload field missing from a stored message is read as `null`.
+  payload field missing from a stored message is read as `null`. This holds for a property a step adds with
+  `SagaContext.associateWith` as for the start property: keep the name an instance was stored with while instances
+  with it are running.
 
 ### Changing the event a step takes
 

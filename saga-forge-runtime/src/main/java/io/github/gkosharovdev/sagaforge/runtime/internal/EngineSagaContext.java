@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 
 /**
  * Write-through {@link SagaContext} of one saga instance, over any {@link SagaContextStore}
@@ -35,17 +36,22 @@ final class EngineSagaContext implements SagaContext {
   private final String sagaId;
   private final SagaContextStore store;
   private final Clock clock;
+  private final BiConsumer<String, String> associations;
   private final Map<String, Object> values = new LinkedHashMap<>();
 
   /**
-   * Loads the stored values of {@code sagaId}.
+   * Loads the stored values of {@code sagaId}. {@link #associateWith(String, String)} hands its
+   * checked arguments to {@code associations}: the unit of work's lifecycle for a step, a refusal
+   * for a compensation (025).
    *
    * @throws IllegalArgumentException if an argument is {@code null}
    */
-  EngineSagaContext(String sagaId, SagaContextStore store, Clock clock) {
+  EngineSagaContext(
+      String sagaId, SagaContextStore store, Clock clock, BiConsumer<String, String> associations) {
     this.sagaId = requireNonNull(sagaId, "sagaId");
     this.store = requireNonNull(store, "store");
     this.clock = requireNonNull(clock, "clock");
+    this.associations = requireNonNull(associations, "associations");
     store
         .find(sagaId)
         .ifPresent(
@@ -65,6 +71,36 @@ final class EngineSagaContext implements SagaContext {
       throw new SagaStateTypeMismatchException(name, type, value.getClass());
     }
     return Optional.of(type.cast(frozenCopy(value)));
+  }
+
+  /**
+   * A context whose {@link #associateWith(String, String)} throws {@link IllegalStateException}
+   * naming {@code where}: a compensation's, or one that only reads values (025 research R5).
+   */
+  static EngineSagaContext refusingAssociations(
+      String sagaId, SagaContextStore store, Clock clock, String where) {
+    requireNonNull(where, "where");
+    return new EngineSagaContext(
+        sagaId,
+        store,
+        clock,
+        (property, value) -> {
+          throw new IllegalStateException(
+              "associateWith is not allowed "
+                  + where
+                  + " (saga instance "
+                  + sagaId
+                  + ", property "
+                  + property
+                  + ")");
+        });
+  }
+
+  @Override
+  public void associateWith(String property, String value) {
+    requireNonBlank(property, "property");
+    requireNonBlank(value, "value");
+    associations.accept(property, value);
   }
 
   @Override

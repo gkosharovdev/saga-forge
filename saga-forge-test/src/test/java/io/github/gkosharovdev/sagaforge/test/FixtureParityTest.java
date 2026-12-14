@@ -17,6 +17,10 @@ import io.github.gkosharovdev.sagaforge.runtime.support.InMemoryTransactionBound
 import io.github.gkosharovdev.sagaforge.runtime.support.TestTransport;
 import io.github.gkosharovdev.sagaforge.runtime.support.TransactionalInMemoryStorageProvider;
 import io.github.gkosharovdev.sagaforge.test.fixtures.AuditSaga;
+import io.github.gkosharovdev.sagaforge.test.fixtures.Reopen.ReopenDone;
+import io.github.gkosharovdev.sagaforge.test.fixtures.Reopen.ReopenRejected;
+import io.github.gkosharovdev.sagaforge.test.fixtures.Reopen.ReopenRequested;
+import io.github.gkosharovdev.sagaforge.test.fixtures.Reopen.ReopenSaga;
 import io.github.gkosharovdev.sagaforge.test.fixtures.Shop.CardDeclined;
 import io.github.gkosharovdev.sagaforge.test.fixtures.Shop.GatewayTimeout;
 import io.github.gkosharovdev.sagaforge.test.fixtures.Shop.OrderPlaced;
@@ -128,7 +132,24 @@ class FixtureParityTest {
             List.of(new PaymentTaken("p", "o-x", "1"), new OrderViewed("o-1")),
             List.of()),
         Arguments.of("duplicate", List.of(placed, paid, paid), List.of()),
-        Arguments.of("duplicate start", List.of(placed, placed), List.of()));
+        Arguments.of("duplicate start", List.of(placed, placed), List.of()),
+        Arguments.of(
+            "added association routes (025)",
+            List.of(new ReopenRequested("b-1", "r-1"), new ReopenDone("b-1", "r-1")),
+            List.of()),
+        Arguments.of(
+            "stale event on an added association (025)",
+            List.of(
+                new ReopenRequested("b-1", "A"),
+                new ReopenDone("b-1", "A"),
+                new ReopenRequested("b-1", "B"),
+                new ReopenRejected("b-1", "A"),
+                new ReopenRejected("b-1", "C")),
+            List.of()),
+        Arguments.of(
+            "failed start keeps its added association (025)",
+            List.of(new ReopenRequested("b-1", "A", null, true)),
+            List.of()));
   }
 
   @ParameterizedTest(name = "{0}")
@@ -144,7 +165,7 @@ class FixtureParityTest {
   }
 
   private static Observed throughFixture(List<Object> events, List<Failure> failures) {
-    SagaFixture.Builder builder = SagaFixture.of(ShopSaga.class, AuditSaga.class);
+    SagaFixture.Builder builder = SagaFixture.of(ShopSaga.class, AuditSaga.class, ReopenSaga.class);
     for (Failure failure : failures) {
       if (failure.times() < 0) {
         builder.failCommand(failure.type(), failure.exception());
@@ -198,7 +219,7 @@ class FixtureParityTest {
     AtomicInteger unitOfWorkIds = new AtomicInteger();
     SagaRuntime runtime =
         SagaRuntime.builder()
-            .register(ShopSaga.class, AuditSaga.class)
+            .register(ShopSaga.class, AuditSaga.class, ReopenSaga.class)
             .storage(storage)
             .contextStore(new InMemorySagaContextStore())
             .transactions(boundary)

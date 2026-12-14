@@ -10,6 +10,7 @@ import io.github.gkosharovdev.sagaforge.core.spi.SagaStatus;
 import io.github.gkosharovdev.sagaforge.runtime.internal.Diagnostics.Correlation;
 import io.github.gkosharovdev.sagaforge.runtime.internal.UnitOfWork.Collaborators;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -38,18 +39,23 @@ final class StartCompensation
 
   private final CompensationTrigger trigger;
   private final Consumer<LocalTransaction> inTransaction;
+  private final Map<String, String> keep;
 
-  private StartCompensation(CompensationTrigger trigger, Consumer<LocalTransaction> inTransaction) {
+  private StartCompensation(
+      CompensationTrigger trigger,
+      Consumer<LocalTransaction> inTransaction,
+      Map<String, String> keep) {
     this.trigger = trigger;
     this.inTransaction = inTransaction;
+    this.keep = Map.copyOf(keep);
   }
 
   /**
    * Starts compensation with {@code trigger}, a {@code FINAL_FAILURE} or {@code RETRIES_EXHAUSTED}
    * trigger.
    */
-  static StartCompensation afterStepFailure(CompensationTrigger trigger) {
-    return new StartCompensation(trigger, transaction -> {});
+  static StartCompensation afterStepFailure(CompensationTrigger trigger, Map<String, String> keep) {
+    return new StartCompensation(trigger, transaction -> {}, keep);
   }
 
   /**
@@ -59,7 +65,7 @@ final class StartCompensation
    */
   static StartCompensation afterCommandFailure(
       CompensationTrigger trigger, Consumer<LocalTransaction> inTransaction) {
-    return new StartCompensation(trigger, inTransaction);
+    return new StartCompensation(trigger, inTransaction, Map.of());
   }
 
   /**
@@ -69,6 +75,8 @@ final class StartCompensation
    * @param cause the exception that rolled the unit of work back; {@code null} when a redelivery
    *     finds the retries exhausted without running
    * @param started whether this event's creation write created the instance
+   * @param keep the associations the failed attempt added, kept by this write ({@code
+   *     specs/025-additional-associations} FR-005); empty when nothing ran
    * @param outboxs where a committed start adds its outbox step, which the caller runs after
    *     releasing the instance lock (011: the start write carries {@code SagaCompensated} when
    *     nothing is left to compensate)
@@ -83,16 +91,18 @@ final class StartCompensation
       SagaFailure failure,
       Throwable cause,
       boolean started,
+      Map<String, String> keep,
       List<Supplier<List<Throwable>>> outboxs) {
     Diagnostics diagnostics = with.diagnostics();
     try {
       switch (UnitOfWork.forInstance(with, saga, about.sagaId(), about)
           .run(
               afterStepFailure(
-                  CompensationTrigger.failed(failure, with.settings().sources().now())))) {
+                  CompensationTrigger.failed(failure, with.settings().sources().now()), keep))) {
         case UnitOfWork.Skipped<CompensationTrigger, NotStarted> skipped -> {
           if (skipped.reason() == NotStarted.NOTHING_COMMITTED) {
-            return Optional.of(RecordFailure.record(with, saga, about, failure, cause, started));
+            return Optional.of(
+                RecordFailure.record(with, saga, about, failure, cause, started, keep));
           }
           diagnostics.instanceFailedNotRecorded(
               about,
@@ -147,6 +157,7 @@ final class StartCompensation
 
   @Override
   public CompensationTrigger perform(WorkContext context) {
+    context.keepAssociations(keep);
     context.lifecycle().startCompensation(context.sagaId(), trigger);
     inTransaction.accept(context.transaction());
     return trigger;
