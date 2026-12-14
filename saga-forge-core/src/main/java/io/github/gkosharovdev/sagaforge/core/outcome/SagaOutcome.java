@@ -21,7 +21,12 @@ public sealed interface SagaOutcome permits SagaCompleted, SagaFailed, SagaCompe
    */
   String eventId();
 
-  /** The fully qualified name of the instance's {@code @Saga} class. */
+  /**
+   * The instance's saga type as stored: its {@code @Saga(name)}, or the fully qualified class name
+   * when it sets none. Compare it with {@code TypeNames.ofSaga(MySaga.class)}, not with {@code
+   * MySaga.class.getName()}, so a listener keeps matching after the class moves under a declared
+   * name.
+   */
   String sagaType();
 
   /** The instance that ended. */

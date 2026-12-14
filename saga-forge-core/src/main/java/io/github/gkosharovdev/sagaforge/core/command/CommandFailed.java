@@ -22,7 +22,8 @@ import java.time.Instant;
  *
  * @param eventId {@code commandId.value() + ":FAILED"}
  * @param commandId the failed command's identity
- * @param commandType fully qualified class name of the command
+ * @param commandType the command type's stored name: its {@code @Command(name)}, or the fully
+ *     qualified class name when it sets none
  * @param classification {@code FINAL} or {@code EXHAUSTED}
  * @param causes the failure's cause chain and the type that decided its classification
  * @param attempts handler attempts made; at least 1

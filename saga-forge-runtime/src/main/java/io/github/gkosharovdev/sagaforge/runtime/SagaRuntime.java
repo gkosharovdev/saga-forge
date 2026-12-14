@@ -1,5 +1,6 @@
 package io.github.gkosharovdev.sagaforge.runtime;
 
+import io.github.gkosharovdev.sagaforge.core.annotation.Saga;
 import io.github.gkosharovdev.sagaforge.core.command.CommandGateway;
 import io.github.gkosharovdev.sagaforge.core.command.IdempotencyKey;
 import io.github.gkosharovdev.sagaforge.core.command.ScheduledCommandId;
@@ -330,6 +331,17 @@ public final class SagaRuntime implements EventReceiver {
    */
   public Set<Class<?>> eventTypes() {
     return subscriptions.eventTypes();
+  }
+
+  /**
+   * The registered {@code @Saga} classes, in registration order. Fixed when the engine is built, so
+   * it can be read before {@link #start()}. Map a stored saga type back to its class with {@code
+   * TypeNames.ofSaga}.
+   *
+   * @return the saga classes; unmodifiable, never {@code null}
+   */
+  public List<Class<?>> sagaTypes() {
+    return registered.stream().filter(type -> type.isAnnotationPresent(Saga.class)).toList();
   }
 
   /**

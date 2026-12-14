@@ -25,7 +25,8 @@ import java.util.Map;
  * compensation.
  *
  * @param sagaId unique identifier
- * @param sagaType fully qualified class name of the @Saga class
+ * @param sagaType the saga type's stored name: its {@code @Saga(name)}, or the fully qualified
+ *     class name when it sets none ({@code TypeNames.ofSaga})
  * @param state reserved; not populated by the engine. Values that must survive between steps belong
  *     in {@code SagaContext} (a {@link SagaContextRecord}); an unmodifiable defensive copy
  * @param associations association property -> value mappings; an unmodifiable defensive copy

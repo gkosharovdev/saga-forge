@@ -93,7 +93,8 @@ public record CommandFailure(
   }
 
   /**
-   * @return fully qualified class name of the command
+   * @return the command type's stored name: its {@code @Command(name)}, or the fully qualified
+   *     class name when it sets none
    */
   public String commandType() {
     return commandId.commandType();

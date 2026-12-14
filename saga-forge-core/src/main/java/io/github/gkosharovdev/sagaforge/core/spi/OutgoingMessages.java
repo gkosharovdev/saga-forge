@@ -16,8 +16,8 @@ import java.util.List;
  *
  * @param unitOfWorkId the unit of work's identifier, unique per unit of work, saga-scoped or not;
  *     non-null
- * @param sagaType fully qualified {@code @Saga} class name of the owning instance; non-null if and
- *     only if the unit of work is saga-scoped
+ * @param sagaType the owning instance's saga type, its stored name ({@code TypeNames.ofSaga});
+ *     non-null if and only if the unit of work is saga-scoped
  * @param sagaId the owning instance; non-null if and only if the unit of work is saga-scoped
  * @param events the events, in recording order; non-null, no {@code null} element; an unmodifiable
  *     defensive copy. Its last element may be an outcome event ({@code core.outcome.SagaOutcome},

@@ -79,7 +79,8 @@ public record CommandId(
    * @param sagaId the saga instance; non-blank if {@code sagaScoped}, otherwise {@code null}
    * @param stepName the step that sent the command; non-blank if {@code sagaScoped}, otherwise
    *     {@code null}
-   * @param commandType fully qualified class name of the command; non-blank
+   * @param commandType the command type's stored name: its {@code @Command(name)}, or the fully
+   *     qualified class name when it sets none; non-blank
    * @param ordinal 1-based position if {@code sagaScoped}, otherwise 0
    * @param value the identity value; non-blank
    * @param sagaScoped whether the command was sent from a saga step
@@ -97,7 +98,8 @@ public record CommandId(
   /**
    * @param sagaId the saga instance; non-blank
    * @param stepName the step that sends the command; non-blank
-   * @param commandType fully qualified class name of the command; non-blank
+   * @param commandType the command type's stored name: its {@code @Command(name)}, or the fully
+   *     qualified class name when it sets none; non-blank
    * @param ordinal 1-based position among commands of that type sent by that step run
    * @return the deterministic identity of that command
    * @throws IllegalArgumentException if an argument is blank or {@code ordinal < 1}
@@ -114,7 +116,8 @@ public record CommandId(
    *
    * @param sagaId the saga instance; non-blank
    * @param stepName the step that sends the command; non-blank
-   * @param commandType fully qualified class name of the command; non-blank
+   * @param commandType the command type's stored name: its {@code @Command(name)}, or the fully
+   *     qualified class name when it sets none; non-blank
    * @param ordinal 1-based position among commands of that type sent by that step run
    * @param occurrence which run of the step this is; {@code null} for a step that runs at most
    *     once, giving the identity of {@link #of(String, String, String, int)}
@@ -141,7 +144,8 @@ public record CommandId(
   }
 
   /**
-   * @param commandType fully qualified class name of the command; non-blank
+   * @param commandType the command type's stored name: its {@code @Command(name)}, or the fully
+   *     qualified class name when it sets none; non-blank
    * @return a fresh random identity for a command sent outside a saga step
    * @throws IllegalArgumentException if {@code commandType} is blank
    */

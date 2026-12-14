@@ -1449,8 +1449,15 @@ Gaps found by the first migration attempt. Feature briefs and the verdict on eac
 ### G-ADOPT-07: An instance has exactly one association
 - **Description**: the association is set at start and cannot be extended, so every event a saga reacts to must carry
   that value. The `saga_association` table already allows several rows per instance.
-- **Origin**: booking-service feedback SF-13.
-- **Status**: open (roadmap, later: `SagaLifecycle.associateWith`).
+- **Origin**: booking-service feedback SF-13. Raised from P3 to P2 on 2026-12-14 (booking-service PR 89, the moved
+  `ReopenLapsedBookingSaga`): the saga is associated by `bookingId` only, so a late refusal event for an earlier reopen
+  request could match a newer instance of the same booking and compensate it; booking relies on publication order.
+  Associating the instance with `changeRequestId` in its start step closes it and also answers G-ADOPT-22.
+- **Status**: accepted 2026-12-14 as the next feature (spec 025, target 0.10.0): add an association from a step
+  (`associateWith(property, value)`), steps match on any of an instance's associations, and `SagaOutcome.associations()`
+  carries them all. Rejected: a step that declines an event ("not mine") or a `matching` filter on `@SagaStep`;
+  associations already express which instance an event belongs to, and a declining step is the programmatic control
+  dropped earlier (no `abort`).
 
 ### G-ADOPT-08: Failures are classified only by marker interfaces
 - **Description**: `FailureClassification.of` walks the cause chain for `TransientFailure`/`FinalFailure` only;
@@ -1643,6 +1650,27 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
 - **Status**: closed 2026-12-08 by `specs/024-stable-message-names` (target 0.9.0): `name` on `@Command`,
   `@DomainEvent` and `@Saga`, defaulting to the class name (ids of unchanged applications identical), a `MessageTypes`
   registry for reading, rules R35/R36, Property 55, guide page `renaming.md`. No aliases (G-024-01).
+
+### G-ADOPT-22: An outcome listener cannot name the business request the failed saga handled
+- **Description**: `SagaOutcome` carries only associations, so a `SagaFailed` translator that must refuse the request
+  the instance handled (kept in `SagaContext`) knows only the association value. booking-service works around it with
+  a "refuse whatever reopen is pending" command, which only works while at most one request per booking is pending.
+- **Origin**: booking-service SF-29 (P2), 2026-12-14.
+- **Status**: accepted 2026-12-14, solved by G-ADOPT-07 (additional associations, 025, target 0.10.0): the saga
+  associates itself with `changeRequestId`, which then appears in `associations()`. Outcome attributes
+  (`@Saga(outcomeAttributes)`) rejected: a second route for the same data, and outcome events stay free of context
+  values (011 D6).
+
+### G-ADOPT-23: Moving a saga has no check for its stored names and step event types
+- **Description**: 024 makes names stable but nothing fails the build when a stored type changes (a move without
+  `name`, a step that takes another event type). booking-service keeps its own ArchUnit test and a text file of stored
+  names. The engine's behaviour for a changed step event type was undocumented.
+- **Origin**: booking-service SF-30 (P3), 2026-12-14.
+- **Status**: accepted 2026-12-14. Part 1 (document what happens to running instances and to stored events no step
+  takes) done in 0.9.1, `renaming.md` "Changing the event a step takes". Part 2, a `saga-forge-test` utility that lists
+  stored saga, command and event names and each step's event type and compares them with a checked-in file, targets
+  0.10.0 beside 025. Part 3, a startup warning for waiting messages or open instances no step takes, is G-024-06
+  (deferred).
 
 ## Saga outcome events (011)
 
@@ -2476,3 +2504,23 @@ targets in `.specify/memory/roadmap.md` ("Triage of the 060 findings").
 ### G-024-11: Kafka must carry stable names
 - **Description**: a Kafka transport must use `DomainTypes.messageName` for its type header and `MessageTypes` to read.
 - **Status**: open, with the Kafka transport.
+
+### G-024-12: A compensation method's name is part of its commands' identity
+- **Description**: commands a `@SagaCompensation` sends are scoped to the compensation method's name
+  (`WorkContext.running(compensation.name())`), so the name is hashed into their `CommandId` and used to find the
+  sender of a failed outbox command (`Sender.resolve`). Renaming the method while a compensation is in flight gives a
+  re-run new ids and makes a late failure report `unknown-sender` (ignored, no `COMPENSATION_FAILED`). Instances and
+  history store only the step it undoes.
+- **Origin**: booking-service question 1 on D8, 2026-12-14 (they renamed `rejectAction` to `refuseRequest`).
+- **Status**: documented in `renaming.md` (0.9.1). Candidate fix: scope compensation commands by `forStep`; that changes
+  ids itself, so it needs a spec and an upgrade note.
+
+### G-024-13: The fixture compared stored types with class names
+- **Description**: after 024, `SagaFixture` mapped compensations by `Class.forName(storedSagaType)`, and
+  `instance(Class, ...)`, `Then.expectCommandFailed` and `expectCommandDiscarded` compared stored types with
+  `Class.getName()`. With a declared name that is not the class name, `expectCompensations` silently fell back to step
+  names (booking-service D8) and the other lookups failed. `SagaOutcome.sagaType()` and other core Javadoc still said
+  "fully qualified class name" (D7).
+- **Status**: fixed for 0.9.1: the fixture resolves through `TypeNames.ofSaga`, `DomainTypes.messageName` and the new
+  `SagaRuntime.sagaTypes()`; Javadoc corrected; the Spring example's `FailedOrders` compares with `TypeNames.ofSaga`.
+  Regression test `NamedSagaCompensationsTest`.

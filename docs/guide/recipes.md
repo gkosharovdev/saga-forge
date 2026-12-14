@@ -583,7 +583,7 @@ public class FailedOrders {
 
     @TransactionalEventListener
     public void on(SagaFailed failed) {
-        if (failed.sagaType().equals(OrderProcessingSaga.class.getName())) {
+        if (failed.sagaType().equals(TypeNames.ofSaga(OrderProcessingSaga.class))) {
             orderIds.add(failed.associations().get("orderId"));
         }
     }
@@ -596,6 +596,10 @@ public class FailedOrders {
 ```
 
 Source: `saga-forge-example-spring/src/main/java/io/github/gkosharovdev/sagaforge/example/spring/FailedOrders.java`.
+
+Compare `sagaType()` with `TypeNames.ofSaga(YourSaga.class)`, not with the class name: the outcome event carries the
+saga's stored name, which is its `@Saga(name)` when it declares one, so a listener that compares class names stops
+matching, silently, once the saga moves under its old name ([Renaming and moving types](renaming.md)).
 
 `@TransactionalEventListener` runs after the unit of work that recorded the failure committed; in a Spring Modulith
 application `@ApplicationModuleListener` works the same way and retries through Modulith's registry. Testing the

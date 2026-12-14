@@ -15,6 +15,7 @@ import io.github.gkosharovdev.sagaforge.core.spi.SagaLifecycleEntry;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaLifecycleEventKind;
 import io.github.gkosharovdev.sagaforge.core.spi.SagaStatus;
 import io.github.gkosharovdev.sagaforge.core.spi.StepRecord;
+import io.github.gkosharovdev.sagaforge.core.spi.model.DomainTypes;
 import io.github.gkosharovdev.sagaforge.core.spi.store.MessageStatus;
 import io.github.gkosharovdev.sagaforge.core.spi.store.StoredMessage;
 import java.util.Arrays;
@@ -171,7 +172,9 @@ public final class Then {
   }
 
   /**
-   * These compensations ran in response to the event, in this order (compensation method names).
+   * These compensations ran in response to the event, in this order: the {@code @SagaCompensation}
+   * method names, most recently completed step first, also for a saga stored under a declared
+   * {@code @Saga(name)}. A compensation that failed is listed as {@code "<method> (failed)"}.
    */
   public Then expectCompensations(String... compensations) {
     List<String> actual = Messages.compensationsRun(fixture, result, subject());
@@ -489,7 +492,7 @@ public final class Then {
             .list(
                 MessageListing.builder()
                     .statuses(EnumSet.allOf(MessageStatus.class))
-                    .payloadType(commandType.getName())
+                    .payloadType(DomainTypes.builtIn().messageName(commandType))
                     .limit(MessageListing.MAX_LIMIT)
                     .build())
             .messages();
@@ -544,7 +547,7 @@ public final class Then {
         actual.stream()
             .anyMatch(
                 failed ->
-                    failed.commandType().equals(commandType.getName())
+                    failed.commandType().equals(DomainTypes.builtIn().messageName(commandType))
                         && (classification == null || failed.classification() == classification));
     if (!found) {
       throw fail(
