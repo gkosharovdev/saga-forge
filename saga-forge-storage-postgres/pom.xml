@@ -15,7 +15,7 @@
     <description>PostgreSQL storage provider for Saga Forge</description>
 
     <properties>
-        <jackson.version>3.3.0</jackson.version>
+        <jackson.version>3.3.1</jackson.version>
         <testcontainers.version>2.0.5</testcontainers.version>
         <!-- The version Spring Boot 4.1 manages; test scope only, for pooled connections in the volume tests. -->
         <hikaricp.version>7.1.0</hikaricp.version>
@@ -144,7 +144,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.6.1</version>
+                <version>3.7.0</version>
                 <configuration>
                     <excludedGroups>${saga.excludedTestGroups}</excludedGroups>
                 </configuration>
