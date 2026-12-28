@@ -70,9 +70,9 @@
         <!-- 016: the jMolecules vocabulary module and example -->
         <jmolecules-bom.version>2026.0.0</jmolecules-bom.version>
         <!-- The version Spring Boot 4.1.x manages, so applications get one API version (010 research §10) -->
-        <opentelemetry.version>1.68.0</opentelemetry.version>
+        <opentelemetry.version>1.69.1</opentelemetry.version>
         <!-- 018: the version Spring Boot 4.1.x manages; optional in the starter, test scope in the Postgres module -->
-        <flyway.version>13.13.0</flyway.version>
+        <flyway.version>13.15.0</flyway.version>
         <!-- 022: optional in the starter (failure classifier adapter); not managed by Spring Boot 4.1 -->
         <resilience4j.version>2.4.0</resilience4j.version>
         <!-- Release profile: whether a validated deployment is published without a manual step in the portal -->
@@ -120,7 +120,7 @@
             <dependency>
                 <groupId>at.yawk.lz4</groupId>
                 <artifactId>lz4-java</artifactId>
-                <version>1.15.0</version>
+                <version>1.16.0</version>
             </dependency>
             <!-- 011: keeps the runtime's transaction boundary in one class (UnitOfWorkBoundaryTest) -->
             <dependency>
@@ -182,7 +182,7 @@
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-source-plugin</artifactId>
-                        <version>3.4.0</version>
+                        <version>3.5.0</version>
                         <executions>
                             <execution>
                                 <id>attach-sources</id>
